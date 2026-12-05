@@ -11,6 +11,7 @@
 ![WSL2](https://img.shields.io/badge/WSL2-Ubuntu-E95420?logo=ubuntu&logoColor=white)
 ![Tailscale optional](https://img.shields.io/badge/Tailscale-optional-242424?logo=tailscale&logoColor=white)
 ![Bash · PowerShell · C#](https://img.shields.io/badge/Bash%20%C2%B7%20PowerShell%20%C2%B7%20C%23-555)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3FB950)](LICENSE)
 
 <img src="docs/capturas/01-tira-resumen.png" alt="Summary strip" width="560">
 
@@ -34,6 +35,7 @@
 - [Development](#development)
 - [Security and privacy](#security-and-privacy)
 - [Troubleshooting](#troubleshooting)
+- [License](#license)
 
 ## What it is
 
@@ -257,6 +259,7 @@ App preferences (size, pinned card, strip position) are saved automatically in `
 ```text
 agent-fleet-monitor/
 ├── README.md · README.es.md     documentation (English · Spanish)
+├── LICENSE                      MIT
 ├── equipos.example.json         template for equipos.json (the real one is not versioned)
 ├── recolector.sh                runs the probes and returns one JSON document
 ├── cuota.sh                     Ubuntu probe: accounts, quotas, sessions and subagents
@@ -316,3 +319,7 @@ git diff --cached | grep -n -E 'gh[pousr]_|github_pat_|sk-|eyJ[A-Za-z0-9_-]{15,}
 | The Claude quota goes stale | That machine has not used Claude for over 1 h, or it lacks the status line. |
 | The GPU is slow or missing | Without `nvidia-smi`, the Windows counters are used and take about 10 s. |
 | A second copy will not start | By design: only one instance can run. |
+
+## License
+
+[MIT](LICENSE). You may use, modify and redistribute it, including commercially, as long as you keep the copyright notice. It comes with no warranty.

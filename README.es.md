@@ -11,6 +11,7 @@
 ![WSL2](https://img.shields.io/badge/WSL2-Ubuntu-E95420?logo=ubuntu&logoColor=white)
 ![Tailscale opcional](https://img.shields.io/badge/Tailscale-opcional-242424?logo=tailscale&logoColor=white)
 ![Bash · PowerShell · C#](https://img.shields.io/badge/Bash%20%C2%B7%20PowerShell%20%C2%B7%20C%23-555)
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-3FB950)](LICENSE)
 
 <img src="docs/capturas/01-tira-resumen.png" alt="Tira de resumen" width="560">
 
@@ -34,6 +35,7 @@
 - [Desarrollo](#desarrollo)
 - [Seguridad y privacidad](#seguridad-y-privacidad)
 - [Solución de problemas](#solución-de-problemas)
+- [Licencia](#licencia)
 
 ## Qué es
 
@@ -255,6 +257,7 @@ Las preferencias de la aplicación (tamaño, ficha fija, posición de la tira) s
 ```text
 agent-fleet-monitor/
 ├── README.md · README.es.md     documentación (inglés · español)
+├── LICENSE                      MIT
 ├── equipos.example.json         plantilla de equipos.json (el real no se versiona)
 ├── recolector.sh                orquesta las sondas y devuelve un único JSON
 ├── cuota.sh                     sonda de Ubuntu: cuentas, cuotas, sesiones y subagentes
@@ -314,3 +317,7 @@ git diff --cached | grep -n -E 'gh[pousr]_|github_pat_|sk-|eyJ[A-Za-z0-9_-]{15,}
 | La cuota de Claude se queda vieja | Ese equipo no ha usado Claude desde hace más de 1 h, o no tiene instalada la status line. |
 | La GPU tarda o no aparece | Sin `nvidia-smi` se usan los contadores de Windows, que tardan ~10 s. |
 | No arranca una segunda copia | Es intencionado: solo puede haber una instancia. |
+
+## Licencia
+
+[MIT](LICENSE). Puedes usarlo, modificarlo y redistribuirlo, también con fines comerciales, siempre que conserves el aviso de copyright. Se ofrece sin garantía.
