@@ -1,0 +1,16 @@
+# Compilacion de .NET
+app/bin/
+app/obj/
+app/out/
+# Capturas y datos de prueba (las del README si se suben)
+*.png
+!docs/capturas/*.png
+estado*.json
+# Configuración local con datos de la red y rutas personales
+equipos.json
+.obsidian-dir
+# Nunca: credenciales ni estado local
+*.key
+*.pem
+.env
+auth.json

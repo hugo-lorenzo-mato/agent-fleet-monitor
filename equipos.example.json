@@ -1,0 +1,17 @@
+[
+ {
+  "nombre": "Portátil",
+  "tailscale": "portatil",
+  "ssh": "local"
+ },
+ {
+  "nombre": "Sobremesa",
+  "tailscale": "sobremesa",
+  "ssh": "sobremesa"
+ },
+ {
+  "nombre": "Móvil",
+  "tailscale": "movil",
+  "ssh": null
+ }
+]
