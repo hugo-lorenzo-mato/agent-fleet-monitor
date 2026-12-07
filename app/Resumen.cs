@@ -2,45 +2,84 @@ using System.Drawing.Drawing2D;
 
 namespace PanelEquipos;
 
-/// Tira de resumen siempre visible junto a la barra de tareas (Windows 11 no
-/// admite controles dentro de la barra). Una pastilla por equipo con su cuota
-/// de Claude y de Codex. Se arrastra a donde se quiera, tambien sobre la barra.
+/// Propuesta 3C integrada en la barra de tareas de Windows 11 (48 px):
+/// una capsula limpia por cada equipo con agentes (y alerta de infra si >=70%),
+/// sin micro-barras, sin cuenta atras, sin sombra y adaptada al tema de la barra.
+/// Si no cabe en pantallas estrechas, pasa automaticamente a modo compacto.
 internal sealed class Resumen : Flotante
 {
     public Estado? Datos { get; set; }
     public string? Error { get; set; }
-
-    /// Cuenta atras hasta la proxima lectura (TickCount64) y si esta leyendo.
-    public long? Proxima { get; set; }
     public bool Leyendo { get; set; }
+
+    bool _enBarra = true;
+    public bool EnBarra
+    {
+        get => _enBarra;
+        set
+        {
+            _enBarra = value;
+            Arrastrable = !value;
+            AplicarEstiloVentana();
+            Invalidate();
+        }
+    }
+
+    protected override bool ModoBarra => _enBarra;
 
     /// Clic sin arrastrar.
     public event Action? Pulsada;
 
     int _anchoCompuesto, _altoCompuesto;
+    bool _compacto;
+    int _altoBarraObjetivo = 40;
 
     public Resumen()
     {
-        Text = "Resumen de equipos";
-        Arrastrable = true;
+        Text = "Agent Fleet Monitor";
+        Arrastrable = false;
         Cursor = Cursors.Hand;
     }
 
     protected override void Pulsado(Point p) => Pulsada?.Invoke();
 
-    /// Coloca la tira: en la posicion guardada o, si no hay, encima del reloj.
+    /// Coloca el resumen: si EnBarra=true, centrado verticalmente DENTRO de la
+    /// barra de tareas de Windows 11 justo a la izquierda de TrayNotifyWnd.
     public void Recolocar(Point? guardada)
     {
-        var (w, h) = Medir();
+        if (_enBarra && GeometriaBarraPrincipal() is { } geo)
+        {
+            Zoom = 1.0; // en barra siempre altura nativa, nunca escalada con Zoom
+            _altoBarraObjetivo = Math.Clamp(geo.barra.Height - 8, 32, 44);
+            // Espacio libre estimado entre los iconos centrados (~56% de la barra) y TrayNotifyWnd
+            int libre = Math.Max(220, geo.tray.Left - (geo.barra.Left + (int)(geo.barra.Width * 0.56)) - 16);
+            _compacto = false;
+            var (w, h) = Medir();
+            if (w > libre)
+            {
+                _compacto = true;
+                (w, h) = Medir();
+            }
+            int x = Math.Max(geo.barra.Left + 8, geo.tray.Left - w - 10);
+            int y = geo.barra.Top + (geo.barra.Height - h) / 2;
+            Bounds = new Rectangle(x, y, w, h);
+            Invalidate();
+            return;
+        }
+
+        // Modo flotante clasico (si el usuario desactiva "Integrado en la barra")
+        _compacto = false;
+        _altoBarraObjetivo = S(40);
+        var (wf, hf) = Medir();
         Point? origen = guardada ?? (Visible ? Location : null);
         var pantalla = Screen.FromPoint(origen ?? new Point(Screen.PrimaryScreen!.Bounds.Right - 1, Screen.PrimaryScreen.Bounds.Bottom - 1));
         var area = pantalla.WorkingArea;
-        var total = pantalla.Bounds; // puede ir encima de la barra de tareas
-        int x = origen?.X ?? area.Right - w - S(12);
-        int y = origen?.Y ?? area.Bottom - h - S(8);
-        x = Math.Clamp(x, total.Left, Math.Max(total.Left, total.Right - w));
-        y = Math.Clamp(y, total.Top, Math.Max(total.Top, total.Bottom - h));
-        Bounds = new Rectangle(x, y, w, h);
+        var total = pantalla.Bounds;
+        int xf = origen?.X ?? area.Right - wf - S(12);
+        int yf = origen?.Y ?? area.Bottom - hf - S(8);
+        xf = Math.Clamp(xf, total.Left, Math.Max(total.Left, total.Right - wf));
+        yf = Math.Clamp(yf, total.Top, Math.Max(total.Top, total.Bottom - hf));
+        Bounds = new Rectangle(xf, yf, wf, hf);
         Invalidate();
     }
 
@@ -54,111 +93,185 @@ internal sealed class Resumen : Flotante
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Formato.Fondo);
+        bool clara = _enBarra && Formato.BarraClara();
+        Color fondo = _enBarra ? Formato.BarraFondo(clara) : Formato.Fondo;
+        BackColor = fondo;
+        g.Clear(fondo);
         int w = Componer(g, out int h);
         if ((w != _anchoCompuesto || h != _altoCompuesto) && Visible) BeginInvoke(() => Recolocar(null));
     }
 
-    public Bitmap Renderizar()
+    public Bitmap Renderizar(bool compacto = false)
     {
         CreateControl();
+        _compacto = compacto;
+        Zoom = _enBarra ? 1.0 : Zoom;
+        _altoBarraObjetivo = 40;
         var (w, h) = Medir();
         var bmp = new Bitmap(w, h);
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Formato.Fondo);
-        Componer(g, out _);
+        bool clara = false; // capturas siempre oscuras
+        g.Clear(_enBarra ? Formato.BarraFondo(clara) : Formato.Fondo);
+        Componer(g, out _, forzarOscuro: true);
         return bmp;
     }
 
-    /// Tabla: una columna por equipo conectado y tres filas (Claude, Codex,
-    /// Sistema). Junto a cada cuota, en pequeno: "×N" sesiones abiertas (en
-    /// blanco si alguna trabaja) y "+N" subagentes trabajando.
-    int Componer(Graphics? g, out int alto)
+    /// Dibuja las capsulas 3C: 1 capsula por cada equipo con agentes en linea
+    /// (o con SSH caido) + 1 capsula de alerta por cada equipo sin agentes con
+    /// algun recurso >= 70 %.
+    int Componer(Graphics? g, out int alto, bool forzarOscuro = false)
     {
-        int padX = S(12), padY = S(7), hueco = S(16), fila = S(3), sep = S(5);
-        var eqs = (Datos?.Equipos ?? new()).Where(Analisis.EnLinea).ToList();
-        Font fN = F("peq"), fV = F("num"), fE = F("etiqueta"), fB = F("peq");
-        int hN = fN.Height, hV = fV.Height;
-        alto = padY + hN + S(2) + 3 * hV + 2 * fila + padY;
+        bool clara = !forzarOscuro && _enBarra && Formato.BarraClara();
+        Color fondo = _enBarra ? Formato.BarraFondo(clara) : Formato.Fondo;
+        Color capBg = _enBarra ? Formato.BarraCapsula(clara) : Formato.Tarjeta;
+        Color capBd = _enBarra ? Formato.BarraCapsulaBorde(clara) : Formato.Borde;
+        Color txt = _enBarra ? Formato.BarraTexto(clara) : Formato.Texto;
+        Color tenue = _enBarra ? Formato.BarraTenue(clara) : Formato.Tenue;
+        Color clCol = _enBarra ? Formato.BarraClaude(clara) : Formato.Claude;
+        Color cxCol = _enBarra ? Formato.BarraCodex(clara) : Formato.Codex;
+        Color rojo = Formato.BarraPorPct(90, clara);
+        Color naranja = Formato.BarraPorPct(75, clara);
+        Color verde = Formato.BarraPorPct(10, clara);
 
-        if (eqs.Count == 0)
+        alto = Math.Max(38, _altoBarraObjetivo);
+        int capH = Math.Min(alto - 2, S(38));
+        int capY = (alto - capH) / 2;
+        int gap = S(6), padX = S(10), padM = S(4);
+
+        var todos = Datos?.Equipos ?? new List<Equipo>();
+        var agentes = todos.Where(q => Analisis.EnLinea(q) && Analisis.EsEquipoConAgentes(q)).ToList();
+        var infraAlertas = todos.Where(q => Analisis.EnLinea(q) && !Analisis.EsEquipoConAgentes(q) && Analisis.Problemas(q.Recursos).Count > 0).ToList();
+
+        if (agentes.Count == 0 && infraAlertas.Count == 0)
         {
-            alto = padY + F("normal").Height + padY;
-            string t = Error != null ? "Sin datos" : "Leyendo…";
-            Texto(g, t, F("normal"), Error != null ? Formato.Rojo : Formato.Tenue, padX, padY);
-            return padX + Ancho(t, F("normal")) + padX;
+            string msg = Error != null ? "Sin datos" : "Leyendo…";
+            var fn = F("peq");
+            int wm = padM + padX + Ancho(msg, fn) + padX + padM;
+            FondoTexto = fondo;
+            Texto(g, msg, fn, Error != null ? rojo : tenue, padM + padX, (alto - fn.Height) / 2);
+            return wm;
         }
 
-        int[] ys = { padY, padY + hN + S(2), padY + hN + S(2) + hV + fila, padY + hN + S(2) + 2 * (hV + fila) };
-        var etiquetas = new (string, Color)[] { ("Claude", Formato.Claude), ("Codex", Formato.Codex), ("Sistema", Formato.Tenue) };
-        int x = padX;
-        int anchoEt = etiquetas.Max(z => Ancho(z.Item1, fE));
-        // Esquina libre: segundos hasta la proxima lectura ("↻" mientras lee)
-        string cuenta = Leyendo ? "↻" : Proxima is long px ? $"{Math.Max(0, (px - Environment.TickCount64 + 999) / 1000)} s" : "";
-        Texto(g, cuenta, fN, Formato.Gris, x, ys[0]);
-        for (int k = 0; k < 3; k++)
-            Texto(g, etiquetas[k].Item1, fE, etiquetas[k].Item2, x, ys[k + 1] + (hV - fE.Height) / 2);
-        x += anchoEt + hueco;
+        Font fName = F("peqbold"), fSub = F("micro"), fLbl = F("peq"), fVal = F("numpeqbold");
+        int x = padM;
 
-        foreach (var e in eqs)
+        // 1) Equipos con agentes
+        foreach (var q in agentes)
         {
-            var ses = e.Sesiones;
-            var cl = Analisis.ClaudeMax(e.Claude);
-            var cx = e.Codex?.Semanal?.Pct;
-            var prob = Analisis.Problemas(e.Recursos);
-
-            // Cifra principal de cada fila
-            var cifras = new (string t, Color c, Font f)[]
+            if (q.SshFallando)
             {
-                cl is { } q ? (Formato.Cifra(q.pct, q.viejo), q.viejo ? Formato.Atenuar(Formato.PorPorcentaje(q.pct), Formato.Fondo, 0.55) : Formato.PorPorcentaje(q.pct), fV)
-                            : ("—", Formato.Gris, fV),
-                cx is double xx ? (Formato.Pct(xx), Formato.PorPorcentaje(xx), fV) : ("—", Formato.Gris, fV),
-                e.Recursos is null ? (e.TieneDetalle ? "—" : "conectado", Formato.Gris, fN)
-                    : prob.Count == 0 ? ("OK", Formato.Verde, fN)
-                    : (prob[0].texto, Formato.PorPorcentaje(prob[0].gravedad), fN),
-            };
-            // Actividad: sesiones (×N) y subagentes trabajando (+N)
-            var badges = new List<(string t, Color c)>[]
-            {
-                Badges(ses?.Claude ?? 0, ses?.ClaudeActivas ?? 0, ses?.ClaudeAgentes ?? 0, Formato.Claude),
-                Badges(ses?.Codex ?? 0, ses?.CodexActivas ?? 0, ses?.CodexAgentes ?? 0, Formato.Codex),
-                new(),
-            };
-
-            int wCifra = cifras.Take(2).Max(z => Ancho(z.t, z.f));
-            int wBadge = badges.Max(b => b.Count == 0 ? 0 : sep + b.Sum(z => Ancho(z.t, fB)));
-            int wSistema = Ancho(cifras[2].t, cifras[2].f);
-            int w = Math.Max(Math.Max(wCifra + wBadge, wSistema), Ancho(e.Nombre, fN));
-
-            Texto(g, e.Nombre, fN, Formato.Tenue, x + w, ys[0], derecha: true);
-            int xCifra = x + w - wBadge; // las cifras alineadas; los contadores a su derecha
-            for (int k = 0; k < 2; k++)
-            {
-                var (t, c, f) = cifras[k];
-                Texto(g, t, f, c, xCifra, ys[k + 1] + (hV - f.Height) / 2, derecha: true);
-                int xb = xCifra + sep;
-                foreach (var (bt, bc) in badges[k])
-                {
-                    Texto(g, bt, fB, bc, xb, ys[k + 1] + (hV - fB.Height) / 2 + S(1));
-                    xb += Ancho(bt, fB);
-                }
+                string nom = Formato.Corto(q.Nombre);
+                string sub = "Sin SSH";
+                int w = padX + S(11) + Math.Max(Ancho(nom, fName), Ancho(sub, fSub)) + padX;
+                Color bgAl = Formato.Atenuar(naranja, fondo, clara ? 0.14 : 0.16);
+                Color bdAl = Formato.Atenuar(naranja, fondo, 0.45);
+                if (g != null) RedondeadoConBorde(g, bgAl, bdAl, new Rectangle(x, capY, w, capH), S(7));
+                FondoTexto = bgAl;
+                int y1 = capY + S(3), y2 = capY + capH - fSub.Height - S(3);
+                Punto(g, naranja, x + padX, y1 + (fName.Height - S(6)) / 2, S(6));
+                Texto(g, nom, fName, txt, x + padX + S(10), y1);
+                Texto(g, sub, fSub, naranja, x + padX, y2);
+                FondoTexto = fondo;
+                x += w + gap;
+                continue;
             }
-            Texto(g, cifras[2].t, cifras[2].f, cifras[2].c, x + w, ys[3] + (hV - cifras[2].f.Height) / 2, derecha: true);
-            x += w + hueco;
+
+            var cl = Analisis.PeorClaude(q.Claude);
+            var cx = Analisis.PeorCodex(q.Codex);
+            var ses = Analisis.SesionesVivas(q);
+            int activas = (ses?.ClaudeActivas ?? 0) + (ses?.CodexActivas ?? 0);
+            var probs = Analisis.Problemas(q.Recursos);
+            Color dotCol = probs.Count > 0 ? Formato.BarraPorPct(probs[0].gravedad, clara) : verde;
+
+            string nombre = Formato.Corto(q.Nombre);
+            // Badge superior derecho: alerta de hardware (si >=70%) o sesiones trabajando
+            string? topBadge = null;
+            Color topBadgeFg = txt, topBadgeBg = Formato.Atenuar(txt, capBg, 0.12);
+            if (probs.Count > 0)
+            {
+                bool crit = probs[0].gravedad >= 85;
+                topBadge = _compacto ? probs[0].texto : probs[0].texto + (probs.Count > 1 ? $" +{probs.Count - 1}" : "");
+                topBadgeFg = crit ? rojo : naranja;
+                topBadgeBg = Formato.Atenuar(topBadgeFg, capBg, clara ? 0.16 : 0.22);
+            }
+            else if (activas > 0)
+            {
+                topBadge = _compacto ? $"{activas}" : $"{activas} trab.";
+            }
+
+            // Fila inferior: Claude y Codex
+            var segs = new List<(string t, Font f, Color c)>();
+            void AddQ(string lbl, Color lc, Analisis.CuotaDom? d)
+            {
+                if (d is not { } v) return;
+                if (segs.Count > 0)
+                    segs.Add((_compacto ? " / " : "  ", fLbl, Formato.Atenuar(tenue, capBg, 0.5)));
+                if (!_compacto) segs.Add((lbl + " ", fLbl, lc));
+                Color vc = Formato.BarraPorPct(v.Pct, clara);
+                if (v.Viejo) vc = Formato.Atenuar(vc, capBg, 0.62);
+                segs.Add((Formato.Cifra(v.Pct, v.Viejo, v.EsCinco), fVal, vc));
+            }
+            AddQ("Claude", clCol, cl);
+            AddQ("Codex", cxCol, cx);
+            if (segs.Count == 0) segs.Add(("—", fLbl, tenue));
+
+            int wBadge = topBadge is null ? 0 : Ancho(topBadge, fSub) + S(10);
+            int wTop = S(10) + Ancho(nombre, fName) + (wBadge > 0 ? S(8) + wBadge : 0);
+            int wBot = segs.Sum(z => Ancho(z.t, z.f));
+            int wCap = padX + Math.Max(wTop, wBot) + padX;
+
+            if (g != null) RedondeadoConBorde(g, capBg, capBd, new Rectangle(x, capY, wCap, capH), S(7));
+            FondoTexto = capBg;
+            int yTop = capY + S(3);
+            int yBot = capY + capH - Math.Max(fLbl.Height, fVal.Height) - S(3);
+
+            Punto(g, dotCol, x + padX, yTop + (fName.Height - S(6)) / 2, S(6));
+            Texto(g, nombre, fName, txt, x + padX + S(10), yTop);
+
+            if (topBadge != null)
+            {
+                int bx = x + wCap - padX - wBadge;
+                int bh = fSub.Height + S(2);
+                int by = yTop + (fName.Height - bh) / 2;
+                if (g != null) Redondeado(g, topBadgeBg, new Rectangle(bx, by, wBadge, bh), S(4));
+                FondoTexto = topBadgeBg;
+                Texto(g, topBadge, fSub, topBadgeFg, bx + S(5), by + S(1));
+                FondoTexto = capBg;
+            }
+
+            int xb = x + padX;
+            foreach (var (t, f, c) in segs)
+            {
+                Texto(g, t, f, c, xb, yBot + (fVal.Height - f.Height) / 2);
+                xb += Ancho(t, f);
+            }
+            FondoTexto = fondo;
+            x += wCap + gap;
         }
 
-        if (Error != null) Punto(g, Formato.Rojo, x - hueco + S(4), ys[0] + S(4), S(6));
-        return x - hueco + padX;
-    }
+        // 2) Equipos sin agentes solo si tienen alerta de recursos (>=70%)
+        foreach (var q in infraAlertas)
+        {
+            var probs = Analisis.Problemas(q.Recursos);
+            bool crit = probs[0].gravedad >= 85;
+            Color ac = crit ? rojo : naranja;
+            Color bgAl = Formato.Atenuar(ac, fondo, clara ? 0.13 : 0.15);
+            Color bdAl = Formato.Atenuar(ac, fondo, 0.44);
+            string nom = Formato.Corto(q.Nombre);
+            string det = probs[0].texto + (probs.Count > 1 ? $" +{probs.Count - 1}" : "");
+            int wCap = padX + Math.Max(S(10) + Ancho(nom, fName), Ancho(det, fVal)) + padX;
 
-    /// "×2" (blanco si alguna sesion trabaja, gris si todas esperan) y "+3"
-    /// subagentes trabajando, en el color del servicio.
-    static List<(string, Color)> Badges(int sesiones, int activas, int agentes, Color servicio)
-    {
-        var l = new List<(string, Color)>();
-        if (sesiones > 0) l.Add(($"×{sesiones}", activas > 0 ? Formato.Texto : Formato.Gris));
-        if (agentes > 0) l.Add(((l.Count > 0 ? " " : "") + $"+{agentes}", servicio));
-        return l;
+            if (g != null) RedondeadoConBorde(g, bgAl, bdAl, new Rectangle(x, capY, wCap, capH), S(7));
+            FondoTexto = bgAl;
+            int y1 = capY + S(3), y2 = capY + capH - fVal.Height - S(3);
+            Punto(g, ac, x + padX, y1 + (fName.Height - S(6)) / 2, S(6));
+            Texto(g, nom, fName, ac, x + padX + S(10), y1);
+            Texto(g, det, fVal, ac, x + padX, y2);
+            FondoTexto = fondo;
+            x += wCap + gap;
+        }
+
+        return x - gap + padM;
     }
 }

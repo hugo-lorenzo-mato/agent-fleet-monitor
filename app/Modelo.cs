@@ -14,15 +14,19 @@ public sealed class Equipo
 {
     [JsonPropertyName("nombre")] public string Nombre { get; set; } = "";
     [JsonPropertyName("acceso")] public string Acceso { get; set; } = "";
+    [JsonPropertyName("ssh_alias")] public string? SshAlias { get; set; }
     [JsonPropertyName("tailscale")] public Tailscale? Tailscale { get; set; }
     [JsonPropertyName("recursos")] public Recursos? Recursos { get; set; }
     [JsonPropertyName("ubuntu_activo")] public bool? UbuntuActivo { get; set; }
     [JsonPropertyName("lectura")] public long? Lectura { get; set; }
+    [JsonPropertyName("lectura_actual")] public bool? LecturaActual { get; set; }
     [JsonPropertyName("sesiones")] public Sesiones? Sesiones { get; set; }
     [JsonPropertyName("claude")] public CuentaClaude? Claude { get; set; }
     [JsonPropertyName("codex")] public CuentaCodex? Codex { get; set; }
 
     public bool TieneDetalle => Recursos != null || Claude != null || Codex != null;
+    public bool TieneAgentes => Claude != null || Codex != null;
+    public bool SshFallando => Acceso == "ssh" && Tailscale?.Online == true && Recursos == null;
 }
 
 public sealed class Tailscale
@@ -99,6 +103,7 @@ public sealed class CuentaCodex
     [JsonPropertyName("email")] public string? Email { get; set; }
     [JsonPropertyName("plan")] public string? Plan { get; set; }
     [JsonPropertyName("semanal")] public Ventana? Semanal { get; set; }
+    [JsonPropertyName("cinco")] public Ventana? Cinco { get; set; }
 }
 
 public sealed class Gpu
@@ -110,4 +115,5 @@ public sealed class Gpu
     [JsonPropertyName("temp")] public double? Temp { get; set; }
 
     public double? VramPct => VramUsada is double u && VramTot is double t && t > 0 ? u / t * 100 : null;
+    public bool EsDedicada => VramTot is > 0 || Temp != null || (Pct is > 0);
 }

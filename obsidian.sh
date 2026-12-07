@@ -12,7 +12,7 @@ DST="${PANEL_OBSIDIAN_DIR:-$(cat "$SRC/.obsidian-dir" 2>/dev/null || true)}"
 mkdir -p "$DST/app" "$SRC/statusline"
 cp "$HOME/.claude/statusline-command.sh" "$SRC/statusline/statusline-command.sh"
 cp "$SRC/statusline/statusline-command.sh" "$DST/statusline-command.sh"
-for f in recolector.sh cuota.sh recursos.ps1 equipos.json equipos.example.json obsidian.sh README.md README.es.md LICENSE; do [ -e "$SRC/$f" ] && cp "$SRC/$f" "$DST/$f"; done
+for f in recolector.sh cuota.sh recursos.ps1 consulta.py equipos.json equipos.example.json obsidian.sh README.md README.es.md LICENSE; do [ -e "$SRC/$f" ] && cp "$SRC/$f" "$DST/$f"; done
 for f in "$SRC"/app/*.cs "$SRC"/app/*.csproj "$SRC"/app/*.ico; do [ -e "$f" ] && cp "$f" "$DST/app/"; done
 mkdir -p "$DST/capturas" && cp "$SRC"/docs/capturas/*.png "$DST/capturas/"
 [ -e "$SRC/docs/icon.png" ] && cp "$SRC/docs/icon.png" "$DST/icon.png"

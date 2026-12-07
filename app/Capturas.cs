@@ -16,24 +16,24 @@ internal static class Capturas
         long hace = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 18;
         string Ruta(string n) => Path.Combine(carpeta, n);
 
-        // 1) Tira de resumen
-        using (var res = new Resumen { Zoom = 1.25, Datos = datos, Proxima = proxima })
+        // 1) Tira de resumen (integrada en barra de 48 px)
+        using (var res = new Resumen { EnBarra = true, Datos = datos })
         using (var bmp = res.Renderizar()) Guardar(Marco(bmp), Ruta("01-tira-resumen.png"));
 
         // 2) Icono de la bandeja en sus estados
         Guardar(Iconos(), Ruta("02-icono-bandeja.png"));
 
         // 3-6) Ficha: tres tamanos (Muy grande en una pantalla de 3440x1392) y fija
-        var ficha = (double zoom, bool fija, Rectangle? area) =>
+        var ficha = (double zoom, bool fija, Rectangle? area, string filtro) =>
         {
-            using var f = new Ficha { ZoomPedido = zoom, Datos = datos, UltimaLectura = hace, Proxima = proxima, OcultarCorreos = true };
+            using var f = new Ficha { ZoomPedido = zoom, Datos = datos, UltimaLectura = hace, Proxima = proxima, OcultarCorreos = true, Filtro = filtro };
             f.Fija = fija;
             return f.Renderizar(area);
         };
-        using (var b = ficha(1.0, false, null)) Guardar(Marco(b), Ruta("03-ficha-normal.png"));
-        using (var b = ficha(1.25, false, null)) Guardar(Marco(b), Ruta("04-ficha-grande.png"));
-        using (var b = ficha(1.5, false, new Rectangle(0, 0, 3440, 1392))) Guardar(Marco(b), Ruta("05-ficha-muy-grande-2-columnas.png"));
-        using (var b = ficha(1.0, true, null)) Guardar(Marco(b), Ruta("06-ficha-fija.png"));
+        using (var b = ficha(1.0, false, null, "agentes")) Guardar(Marco(b), Ruta("03-ficha-normal.png"));
+        using (var b = ficha(1.15, false, null, "agentes")) Guardar(Marco(b), Ruta("04-ficha-grande.png"));
+        using (var b = ficha(1.25, false, new Rectangle(0, 0, 3440, 1392), "todos")) Guardar(Marco(b), Ruta("05-ficha-muy-grande-2-columnas.png"));
+        using (var b = ficha(1.0, true, null, "agentes")) Guardar(Marco(b), Ruta("06-ficha-fija.png"));
 
         // 7) Menu del clic derecho con el submenu de tamano abierto
         Guardar(Menu(), Ruta("07-menu.png"));
@@ -57,6 +57,7 @@ internal static class Capturas
         {
             var q = e.Equipos[i];
             q.Nombre = i < nombres.Length ? nombres[i] : $"Equipo {i + 1}";
+            if (!string.IsNullOrEmpty(q.SshAlias)) q.SshAlias = $"equipo-{i + 1}";
             if (q.Tailscale != null)
             {
                 q.Tailscale.Ip = null;
@@ -139,8 +140,9 @@ internal static class Capturas
         menu.Items.Add("Actualizar ahora");
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Ficha fija en pantalla"));
-        menu.Items.Add(new ToolStripMenuItem("Resumen junto a la barra") { Checked = true });
-        var tam = new ToolStripMenuItem("Tamaño");
+        menu.Items.Add(new ToolStripMenuItem("Resumen en barra") { Checked = true });
+        menu.Items.Add(new ToolStripMenuItem("Integrado en la barra de Windows") { Checked = true });
+        var tam = new ToolStripMenuItem("Tamaño de la ficha");
         tam.DropDownItems.Add(new ToolStripMenuItem("Normal"));
         tam.DropDownItems.Add(new ToolStripMenuItem("Grande") { Checked = true });
         tam.DropDownItems.Add(new ToolStripMenuItem("Muy grande"));

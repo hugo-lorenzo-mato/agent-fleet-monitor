@@ -73,7 +73,7 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 | **Sesiones y subagentes** | `×N` sesiones abiertas (en blanco si alguna trabaja) y `+N` subagentes trabajando. Un subagente en espera no cuenta. |
 | **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco, E/S y red; avisa a partir del 70 %. |
 | **Tailscale (opcional)** | Conectado o no, conexión directa o por relé, nodo de salida y última vez visto. |
-| **Siempre a mano** | Icono con la cuota más alta, tira de resumen junto a la barra y ficha de detalle al pasar el ratón; la ficha se puede dejar fija. |
+| **Siempre a mano** | Icono con la cuota fresca más alta, cápsulas por equipo integradas dentro de la barra de Windows 11 (48 px, tema claro/oscuro, se oculta en pantalla completa) y ficha con pestañas que abre en **Con agentes** por defecto. |
 | **Avisos** | Notificación cuando una cuota llega al 85 %. |
 | **Discreto** | No roba el foco, no aparece en Alt+Tab y nunca tapa los menús del sistema. |
 | **Se adapta** | Tres tamaños; si la ficha no cabe en la pantalla, reparte los equipos en columnas. |
@@ -82,7 +82,7 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 
 > Generadas por la propia aplicación con datos reales **anonimizados**: equipos, correos, nodo de salida y relé son ficticios. La interfaz está en español.
 
-**Tira de resumen**: cuenta atrás hasta la próxima lectura, cuota por equipo, sesiones (`×2`), subagentes (`+3`) y estado del sistema.
+**Cápsulas en la barra**: una cápsula por cada equipo con agentes dentro de los 48 px de la barra de tareas de Windows 11 (más cápsula de alerta si algún otro equipo supera el 70 % de recursos).
 
 <img src="docs/capturas/01-tira-resumen.png" alt="Tira de resumen" width="560">
 
@@ -262,8 +262,9 @@ agent-fleet-monitor/
 ├── LICENSE                      MIT
 ├── equipos.example.json         plantilla de equipos.json (el real no se versiona)
 ├── recolector.sh                orquesta las sondas y devuelve un único JSON
-├── cuota.sh                     sonda de Ubuntu: cuentas, cuotas, sesiones y subagentes
+├── cuota.sh                     sonda de Ubuntu: cuentas, cuotas (5 h y 7 d), sesiones y subagentes
 ├── recursos.ps1                 sonda de Windows: recursos, GPU, red y nodo de salida
+├── consulta.py                  resumen opcional en terminal (`python3 consulta.py`)
 ├── obsidian.sh                  copia el código a una bóveda de Obsidian (opcional)
 ├── statusline/
 │   └── statusline-command.sh    status line de Claude Code

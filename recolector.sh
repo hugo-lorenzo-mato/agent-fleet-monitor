@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Panel de equipos - recolector. Se ejecuta en el Ubuntu de HP (lo lanza la
-# utilidad de la bandeja de Windows cada 60 s) y escribe en stdout UN JSON con
+# Agent Fleet Monitor - recolector. Se ejecuta en el Ubuntu principal (lo lanza
+# la utilidad de la bandeja de Windows cada 60 s) y escribe en stdout UN JSON con
 # el estado de todos los equipos de equipos.json:
-#   - Tailscale (vista de HP): conectado, IP, conexion directa / rele.
+#   - Tailscale (vista de este equipo): conectado, IP, conexion directa / rele.
 #   - Windows de cada equipo (recursos.ps1): CPU, RAM, GPU, disco, red, nodo de salida,
 #     si su Ubuntu esta en marcha.
 #   - Ubuntu de cada equipo (cuota.sh), SOLO si ya esta en marcha (no se
@@ -30,23 +30,29 @@ PS_BOOT=$(printf '%s' '$s=[Console]::In.ReadToEnd(); Invoke-Expression $s' | ico
 jq empty "$TMP/ts.json" 2>/dev/null || echo '{}' >"$TMP/ts.json"
 
 # 2) Cada equipo en paralelo.
+consulta=
+[ "${1:-}" != --consulta ] || consulta=--consulta
 sonda() {  # sonda <nombre> <ssh|local>
-  local n=$1 h=$2 f="$TMP/$1"
+  local n=$1 h=$2 f="$TMP/$1" copia
   if [ "$h" = "local" ]; then
     (cd /mnt/c && timeout 30 "$PS_EXE" -NoProfile -NonInteractive -EncodedCommand "$PS_BOOT" <"$DIR/recursos.ps1" 2>/dev/null) | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
-    timeout 30 bash "$DIR/cuota.sh" >"$f.ubu" 2>/dev/null
+    timeout 30 bash "$DIR/cuota.sh" "$consulta" >"$f.ubu" 2>/dev/null
   else
     timeout 35 ssh "${SSH_OPTS[@]}" "$h" "powershell -NoProfile -NonInteractive -EncodedCommand $PS_BOOT" <"$DIR/recursos.ps1" 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
     if [ "$(jq -r '.ubuntu' "$f.res" 2>/dev/null)" = "true" ]; then
-      timeout 35 ssh "${SSH_OPTS[@]}" "$h" 'wsl.exe -d Ubuntu --exec bash -s' <"$DIR/cuota.sh" 2>/dev/null \
+      timeout 35 ssh "${SSH_OPTS[@]}" "$h" "wsl.exe -d Ubuntu --exec bash -s -- $consulta" <"$DIR/cuota.sh" 2>/dev/null \
         | tr -d '\r' | grep '^{' | tail -1 >"$f.ubu"
     fi
   fi
   # Ultima lectura de Ubuntu buena: se guarda; si no hay nueva, se reutiliza.
   local safe=${n//[^A-Za-z0-9_-]/_}
   if [ -s "$f.ubu" ] && jq empty "$f.ubu" 2>/dev/null; then
-    cp "$f.ubu" "$STATE/ubuntu-$safe.json"
+    touch "$f.fresco"
+    if copia=$(mktemp "$STATE/ubuntu-$safe.XXXXXXXX"); then
+      cp "$f.ubu" "$copia" && mv -f "$copia" "$STATE/ubuntu-$safe.json"
+      rm -f "$copia"
+    fi
   elif [ -s "$STATE/ubuntu-$safe.json" ]; then
     cp "$STATE/ubuntu-$safe.json" "$f.ubu"
   fi
@@ -78,18 +84,20 @@ jq empty "$TMP/ts2.json" 2>/dev/null && [ -s "$TMP/ts2.json" ] && mv "$TMP/ts2.j
     f="$TMP/$nombre"
     res=$(cat "$f.res" 2>/dev/null); [ -n "$res" ] || res=null
     ubu=$(cat "$f.ubu" 2>/dev/null); [ -n "$ubu" ] || ubu=null
+    fresco=false; [ ! -f "$f.fresco" ] || fresco=true
     [ -z "$first" ] && printf ','; first=""
     jq -n -c --arg n "$nombre" --arg t "$tsname" --arg s "$ssh" \
-      --argjson res "$res" --argjson ubu "$ubu" --slurpfile ts "$TMP/ts.json" '
+      --argjson res "$res" --argjson ubu "$ubu" --argjson fresco "$fresco" --slurpfile ts "$TMP/ts.json" '
       ($ts[0] // {}) as $T
       | (if (($T.Self.HostName // "") == $t or (($T.Self.DNSName // "") | split(".")[0]) == $t) then ($T.Self + {propio: true})
          else ([$T.Peer[]? | select(.HostName == $t or ((.DNSName // "") | split(".")[0]) == $t)] | first // null) end) as $p
       | {nombre: $n, acceso: (if $s == "null" then "sin acceso" elif $s == "local" then "local" else "ssh" end),
+         ssh_alias: (if $s == "null" or $s == "local" then null else $s end),
          tailscale: (if $p == null then null else
            {online: ($p.online // $p.Online // false), propio: ($p.propio // false),
             ip: ($p.TailscaleIPs[0] // null), direccion: ($p.CurAddr // ""), rele: ($p.Relay // ""),
             visto: ($p.LastSeen // null)} end),
-         recursos: $res, ubuntu: $ubu}'
+         recursos: $res, ubuntu: $ubu, fresco: $fresco}'
   done < <(jq -r '.[] | [.nombre, .tailscale, (.ssh // "null")] | @tsv' "$DIR/equipos.json")
   printf ']}'
 } | jq -c '
@@ -119,17 +127,26 @@ jq empty "$TMP/ts2.json" 2>/dev/null && [ -s "$TMP/ts2.json" ] && mv "$TMP/ts2.j
          cinco:   ([.[].cinco[]] | freshest | resolve),
          modelos: ([.[].modelos[]] | group_by(.nombre) | map(freshest | resolve))}})
      | from_entries) as $CL
-  # Codex por cuenta.
+  # Codex por cuenta (semanal y 5 h).
   | ([ $E[] | .ubuntu // empty | .codex as $x | select($x.email != null and $x.cuota != null)
-       | {email: $x.email, c: ($x.cuota + {fuente: "registro"})} ]
-     | group_by(.email) | map({key: .[0].email, value: ([.[].c] | freshest | resolve)}) | from_entries) as $CX
+       | {email: $x.email,
+          semanal: ($x.cuota | del(.cinco) + {fuente: "registro"}),
+          cinco: (if $x.cuota.cinco != null then ($x.cuota.cinco + {fuente: "registro"}) else null end)} ]
+     | group_by(.email)
+     | map({key: .[0].email, value: {
+         semanal: ([.[].semanal] | freshest | resolve),
+         cinco:   ([.[].cinco]   | freshest | resolve)}})
+     | from_entries) as $CX
   | {generado: $now,
      equipos: [ $E[] | . as $e
-       | {nombre, acceso, tailscale, recursos,
-          ubuntu_activo: (.recursos.ubuntu // null),
+       | {nombre, acceso, ssh_alias, tailscale, recursos,
+          ubuntu_activo: .recursos.ubuntu,
           lectura: (.ubuntu.leido // null),
+          lectura_actual: .fresco,
+          tokens_codex_hoy: .ubuntu.tokens_codex_hoy,
+          tmux: .ubuntu.tmux,
           sesiones: (.ubuntu.sesiones // null),
           claude: (if .ubuntu.claude.email == null then null else
                    {email: .ubuntu.claude.email, plan: .ubuntu.claude.plan} + ($CL[.ubuntu.claude.email] // {}) end),
           codex:  (if .ubuntu.codex.email == null then null else
-                   {email: .ubuntu.codex.email, plan: .ubuntu.codex.plan, semanal: ($CX[.ubuntu.codex.email] // null)} end)} ]}'
+                   {email: .ubuntu.codex.email, plan: .ubuntu.codex.plan} + ($CX[.ubuntu.codex.email] // {semanal: null, cinco: null}) end)} ]}'

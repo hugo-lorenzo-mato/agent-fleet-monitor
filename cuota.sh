@@ -35,20 +35,25 @@ if [ -f ~/.codex/auth.json ]; then
 fi
 
 # Ultima cuota de Codex: registro de las sesiones de los ultimos 8 dias.
+# Se inspeccionan hasta 20 rollouts recientes para no perderla si hay subagentes
+# sin eventos rate_limits, y se extraen tanto la ventana semanal (7 d) como 5 h.
 codex_rl=null
 if [ -d ~/.codex/sessions ]; then
   mapfile -t files < <(find ~/.codex/sessions -name 'rollout-*.jsonl' -mmin -11520 -printf '%T@ %p\n' 2>/dev/null \
-                       | sort -rn | head -3 | cut -d' ' -f2-)
+                       | sort -rn | head -20 | cut -d' ' -f2-)
   if [ "${#files[@]}" -gt 0 ]; then
     codex_rl=$(grep -h '"rate_limits"' "${files[@]}" 2>/dev/null \
       | jq -c 'select(.payload.rate_limits != null) | {ts: .timestamp, rl: .payload.rate_limits}' 2>/dev/null \
       | jq -s -c 'map(select((.rl.limit_id // "codex") == "codex")) | max_by(.ts) // null
           | if . == null then null else
-            (.rl.primary // null) as $p | (.rl.secondary // null) as $s
-            | ([$p, $s] | map(select(. != null)) | (map(select(.window_minutes == 10080)) | .[0]) // .[0]) as $w
-            | {at: (.ts | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601),
-               pct: ($w.used_percent // null), reset: ($w.resets_at // null),
-               ventana_min: ($w.window_minutes // null),
+            (.ts | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) as $at
+            | ([.rl.primary, .rl.secondary] | map(select(. != null))) as $ws
+            | (($ws | map(select(.window_minutes == 10080)) | .[0]) // ($ws | map(select(.window_minutes != 300)) | .[0]) // $ws[0]) as $sem
+            | ($ws | map(select(.window_minutes == 300)) | .[0] // null) as $c5
+            | {at: $at,
+               pct: ($sem.used_percent // null), reset: ($sem.resets_at // null),
+               ventana_min: ($sem.window_minutes // null),
+               cinco: (if $c5 == null then null else {at: $at, pct: ($c5.used_percent // null), reset: ($c5.resets_at // null), ventana_min: ($c5.window_minutes // null)} end),
                alcanzado: (.rl.rate_limit_reached_type // null), plan: (.rl.plan_type // null)} end' 2>/dev/null)
     [ -z "$codex_rl" ] && codex_rl=null
   fi
@@ -88,12 +93,76 @@ if [ "$s_codex" -gt 0 ]; then
   done < <(find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -mmin -30 -print0 2>/dev/null)
 fi
 
+tokens_codex=null
+tmux_counts=null
+if [ "${1:-}" = --consulta ]; then
+# Cuenta los incrementos de cada registro de Codex desde la medianoche local.
+# Se omiten las copias de eventos que puedan aparecer al bifurcar una sesión.
+tokens_codex=$(python3 - "${CODEX_HOME:-$HOME/.codex}/sessions" 2>/dev/null <<'PY'
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import sys
+
+midnight = dt.datetime.combine(dt.date.today(), dt.time()).timestamp()
+count = 0
+seen = set()
+observed = False
+for folder, _, names in os.walk(sys.argv[1]):
+    for name in names:
+        if not (name.startswith("rollout-") and name.endswith(".jsonl")):
+            continue
+        path = Path(folder, name)
+        try:
+            if path.stat().st_mtime < midnight:
+                continue
+            with path.open("rb") as log:
+                previous = 0
+                for line in log:
+                    if b'"total_token_usage"' not in line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                        if event["payload"]["type"] != "token_count":
+                            continue
+                        total = event["payload"]["info"]["total_token_usage"]["total_tokens"]
+                        stamp = dt.datetime.fromisoformat(event["timestamp"]).timestamp()
+                    except (KeyError, ValueError, TypeError):
+                        continue
+                    if not isinstance(total, int) or total < 0:
+                        continue
+                    if total == previous:
+                        continue
+                    delta = total - previous if total > previous else total
+                    previous = total
+                    if stamp >= midnight and (stamp, total) not in seen:
+                        count += delta
+                        seen.add((stamp, total))
+                        observed = True
+        except OSError:
+            continue
+print(count if observed else "null")
+PY
+)
+tmux_win=0
+if [ -n "${PANEL_TMUX_ALT_SOCKET:-}" ]; then
+  tmux_win=$(tmux -L "$PANEL_TMUX_ALT_SOCKET" list-sessions -F '#{session_id}' 2>/dev/null | wc -l)
+fi
+tmux_counts=$(jq -n -c \
+  --arg ubuntu "$(tmux list-sessions -F '#{session_id}' 2>/dev/null | wc -l)" \
+  --arg windows "$tmux_win" \
+  '{ubuntu: ($ubuntu | tonumber), windows: ($windows | tonumber)}')
+fi
+
 jq -n -c --argjson now "$now" --argjson cfg "$claude_cfg" --argjson vivo "$claude_vivo" \
   --argjson cx "$codex_cuenta" --argjson rl "$codex_rl" \
   --argjson sc "$s_claude" --argjson sx "$s_codex" \
-  --argjson ca "$c_act" --argjson cg "$c_ag" --argjson xa "$x_act" --argjson xg "$x_ag" '
+  --argjson ca "$c_act" --argjson cg "$c_ag" --argjson xa "$x_act" --argjson xg "$x_ag" \
+  --argjson tokens "${tokens_codex:-null}" --argjson tmux "$tmux_counts" '
   {leido: $now,
    claude: ($cfg + {vivo: $vivo}),
    codex: {email: ($cx.email // null), plan: ($cx.plan // $rl.plan // null), cuota: $rl},
+   tokens_codex_hoy: $tokens, tmux: $tmux,
    sesiones: {claude: $sc, claude_activas: $ca, claude_agentes: $cg,
               codex: $sx, codex_activas: $xa, codex_agentes: $xg}}'

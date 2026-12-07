@@ -1,14 +1,19 @@
 using System.Globalization;
+using Microsoft.Win32;
 
 namespace PanelEquipos;
 
-// Colores, fuentes y textos compartidos por el icono y la ficha.
+// Colores, fuentes y textos compartidos por el icono, la barra y la ficha.
 internal static class Formato
 {
     public static readonly CultureInfo Es = CultureInfo.GetCultureInfo("es-ES");
 
-    // Paleta oscura (contraste >= 4.5:1 sobre el fondo para el texto).
+    // Paleta oscura de la ficha (contraste >= 4.5:1 sobre el fondo).
     public static readonly Color Fondo = ColorTranslator.FromHtml("#0D1117");
+    public static readonly Color Tarjeta = ColorTranslator.FromHtml("#161B22");
+    public static readonly Color TarjetaCab = ColorTranslator.FromHtml("#1B222C");
+    public static readonly Color Celda = ColorTranslator.FromHtml("#10151D");
+    public static readonly Color Boton = ColorTranslator.FromHtml("#1E2631");
     public static readonly Color Borde = ColorTranslator.FromHtml("#2A3340");
     public static readonly Color Linea = ColorTranslator.FromHtml("#232A33");
     public static readonly Color Texto = ColorTranslator.FromHtml("#E6EDF3");
@@ -21,12 +26,37 @@ internal static class Formato
     public static readonly Color Rojo = ColorTranslator.FromHtml("#FF7B72");
     public static readonly Color Gris = ColorTranslator.FromHtml("#6E7681");
 
+    // Tema de la barra de tareas de Windows 11 (claro u oscuro).
+    public static bool BarraClara()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return k?.GetValue("SystemUsesLightTheme") is int v && v != 0;
+        }
+        catch { return false; }
+    }
+
+    public static Color BarraFondo(bool clara) => clara ? ColorTranslator.FromHtml("#E8EEF6") : ColorTranslator.FromHtml("#1C2028");
+    public static Color BarraCapsula(bool clara) => clara ? ColorTranslator.FromHtml("#DCE4F0") : ColorTranslator.FromHtml("#252B36");
+    public static Color BarraCapsulaBorde(bool clara) => clara ? ColorTranslator.FromHtml("#C3CFDF") : ColorTranslator.FromHtml("#333C4A");
+    public static Color BarraTexto(bool clara) => clara ? ColorTranslator.FromHtml("#0F172A") : ColorTranslator.FromHtml("#F0F4F8");
+    public static Color BarraTenue(bool clara) => clara ? ColorTranslator.FromHtml("#4B5563") : Tenue;
+    public static Color BarraClaude(bool clara) => clara ? ColorTranslator.FromHtml("#9A4A12") : Claude;
+    public static Color BarraCodex(bool clara) => clara ? ColorTranslator.FromHtml("#0969DA") : Codex;
+    public static Color BarraPorPct(double pct, bool clara) => clara
+        ? (pct >= 85 ? ColorTranslator.FromHtml("#CF222E") : pct >= 70 ? ColorTranslator.FromHtml("#BC4C00") : pct >= 50 ? ColorTranslator.FromHtml("#9A6700") : ColorTranslator.FromHtml("#1A7F37"))
+        : PorPorcentaje(pct);
+
     /// Mismos tramos que la barra de Claude Code: verde < 50, amarillo 50-69,
     /// naranja 70-84, rojo >= 85 (siempre sobre lo CONSUMIDO).
     public static Color PorPorcentaje(double pct) =>
         pct >= 85 ? Rojo : pct >= 70 ? Naranja : pct >= 50 ? Amarillo : Verde;
 
     public static string Pct(double? pct) =>
+        pct is null ? "—" : $"{Math.Round(pct.Value).ToString("0", Es)}%";
+
+    public static string PctEsp(double? pct) =>
         pct is null ? "—" : $"{Math.Round(pct.Value).ToString("0", Es)} %";
 
     public static DateTimeOffset Local(long epoch) =>
@@ -57,8 +87,18 @@ internal static class Formato
     {
         if (segundos < 3600) return $"{segundos / 60} min";
         if (segundos < 86400) return $"{segundos / 3600} h";
-        return $"{segundos / 86400} d {segundos % 86400 / 3600} h";
+        return $"{segundos / 86400}d {segundos % 86400 / 3600}h";
     }
+
+    public static string Disco(double usadoGb, double totalGb)
+    {
+        if (totalGb >= 1000)
+            return $"{(usadoGb / 1000).ToString("0.#", Es)}/{(totalGb / 1000).ToString("0.#", Es)} TB";
+        return $"{usadoGb.ToString("0", Es)}/{totalGb.ToString("0", Es)} GB";
+    }
+
+    public static string Corto(string nombre) =>
+        nombre.Length <= 11 ? nombre : nombre.Replace("Estación ", "Est. ");
 
     static string? Familia(params string[] nombres)
     {
@@ -72,33 +112,14 @@ internal static class Formato
     public static readonly string SansDisplay = Familia("Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI") ?? "Segoe UI";
     public static readonly string Mono = Familia("Cascadia Mono", "Consolas") ?? "Consolas";
 
-    /// Mezcla el color con el fondo (para datos viejos: mismo tono, menos peso).
+    /// Mezcla el color con el fondo (para datos viejos o fondos sutiles de celda).
     public static Color Atenuar(Color c, Color fondo, double k = 0.5) => Color.FromArgb(
-        (int)(c.R * k + fondo.R * (1 - k)), (int)(c.G * k + fondo.G * (1 - k)), (int)(c.B * k + fondo.B * (1 - k)));
+        Math.Clamp((int)(c.R * k + fondo.R * (1 - k)), 0, 255),
+        Math.Clamp((int)(c.G * k + fondo.G * (1 - k)), 0, 255),
+        Math.Clamp((int)(c.B * k + fondo.B * (1 - k)), 0, 255));
 
-    /// "promax" -> "Pro Max", "pro" -> "Pro", "ultra" -> "Ultra"...
-    public static string? Plan(string? p)
-    {
-        if (string.IsNullOrWhiteSpace(p)) return null;
-        string k = p.Trim().ToLowerInvariant().Replace("_", "").Replace(" ", "");
-        return k switch
-        {
-            "promax" => "Pro Max", "pro" => "Pro", "plus" => "Plus", "max" => "Max",
-            "ultra" => "Ultra", "team" => "Team", "enterprise" => "Enterprise", "free" => "Free",
-            _ => char.ToUpperInvariant(p.Trim()[0]) + p.Trim()[1..],
-        };
-    }
-
-    /// "1 %" o "~90 %" (el ~ delante marca un dato de mas de 1 h).
-    public static string Cifra(double pct, bool viejo) => (viejo ? "~" : "") + Pct(pct);
-
-    /// Bytes por segundo: "0 KB/s", "850 KB/s", "12,4 MB/s".
-    public static string Tasa(long? bps)
-    {
-        double b = bps ?? 0;
-        if (b < 1024 * 1024) return $"{(b / 1024).ToString("0", Es)} KB/s";
-        return $"{(b / 1024 / 1024).ToString(b < 100 * 1024 * 1024 ? "0.0" : "0", Es)} MB/s";
-    }
+    public static string Cifra(double pct, bool viejo, bool esCinco = false) =>
+        (viejo ? "~" : "") + Pct(pct) + (esCinco ? " 5h" : "");
 
     /// Tasa compacta para columnas estrechas: "35K", "1,2M" (bytes/s).
     public static string TasaCorta(long? bps)
