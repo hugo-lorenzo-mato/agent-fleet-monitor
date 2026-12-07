@@ -93,7 +93,7 @@ public static class Avisos
 {
     // --- Niveles inmediatos (para colorear celdas y cifras) ------------------
     public static Severidad? NivelCuota(double pct, Umbrales u) =>
-        pct >= u.CuotaCritico ? Severidad.Critico : pct >= u.CuotaAtencion ? Severidad.Atencion : null;
+        !u.AvisarCuotas ? null : pct >= u.CuotaCritico ? Severidad.Critico : pct >= u.CuotaAtencion ? Severidad.Atencion : null;
 
     public static Severidad? NivelRam(double? pct, Umbrales u) =>
         pct is not double p ? null : p >= u.RamCritico ? Severidad.Critico : p >= u.RamAtencion ? Severidad.Atencion : null;
@@ -170,8 +170,8 @@ public static class Avisos
 
             var evaluadas = vs.Select(d =>
             {
-                Severidad? sev = d.Viejo
-                    ? (d.Pct >= u.CuotaAntiguaAtencion ? Severidad.Atencion : null)
+                Severidad? sev = !u.AvisarCuotas ? null
+                    : d.Viejo ? (d.Pct >= u.CuotaAntiguaAtencion ? Severidad.Atencion : null)
                     : NivelCuota(d.Pct, u);
                 return (d, sev);
             }).ToList();

@@ -5,6 +5,8 @@ namespace PanelEquipos;
 public sealed class Umbrales
 {
     // --- Cuotas -------------------------------------------------------------
+    /// Generar avisos activos por cuota (si es false, las cuotas no cuentan en avisos).
+    public bool AvisarCuotas { get; set; } = true;
     /// Cuota fresca: Atencion desde este porcentaje.
     public double CuotaAtencion { get; set; } = 85;
     /// Cuota fresca: Critico desde este porcentaje.

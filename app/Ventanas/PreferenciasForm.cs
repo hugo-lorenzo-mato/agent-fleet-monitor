@@ -122,7 +122,7 @@ internal sealed class PreferenciasForm : Form
         Combo(t, "Tamaño", new[] { ("Pequeño", Tamano.Pequeno), ("Normal", Tamano.Normal), ("Grande", Tamano.Grande) },
             () => _a.Barra.Tamano, v => _a.Barra.Tamano = v);
         Numero(t, "Ancho máximo (px, 0 = automático)", 0, 4000, 0, 20, () => _a.Barra.AnchoMaximo, v => _a.Barra.AnchoMaximo = (int)v);
-        Nota(t, "Si no caben todos los equipos se muestra «+N equipos». Una cuota ≥ 85 % tiñe su cápsula.");
+        Nota(t, "Si no caben todos los equipos se muestra «+N equipos». Las cápsulas con avisos activos se resaltan.");
         return p;
     }
 
@@ -186,10 +186,19 @@ internal sealed class PreferenciasForm : Form
         Umbrales U() => _a.Umbrales;
         Casilla(t, "Globos de Windows para avisos nuevos", () => _a.Globos, v => _a.Globos = v);
         Titulo(t, "Cuotas");
-        Numero(t, "Atención desde (%)", 1, 100, 0, 1, () => U().CuotaAtencion, v => U().CuotaAtencion = v);
-        Numero(t, "Crítico desde (%)", 1, 100, 0, 1, () => U().CuotaCritico, v => U().CuotaCritico = v);
+        var controlesCuota = new List<Control>();
+        Casilla(t, "Generar avisos por cuota", () => U().AvisarCuotas, v => { U().AvisarCuotas = v; foreach (var c in controlesCuota) c.Enabled = v; });
+        void NumCuota(string et, decimal min, decimal max, decimal paso, Func<double> get, Action<double> set)
+        {
+            var (lbl, num) = NumeroConControles(t, et, min, max, 0, paso, get, set);
+            controlesCuota.Add(lbl);
+            controlesCuota.Add(num);
+        }
+        NumCuota("Atención desde (%)", 1, 100, 1, () => U().CuotaAtencion, v => U().CuotaAtencion = v);
+        NumCuota("Crítico desde (%)", 1, 100, 1, () => U().CuotaCritico, v => U().CuotaCritico = v);
         Numero(t, "Cuota antigua tras (min)", 5, 1440, 0, 5, () => U().CuotaAntiguaMin, v => U().CuotaAntiguaMin = (int)v);
-        Numero(t, "Antigua: Atención desde (%)", 1, 100, 0, 1, () => U().CuotaAntiguaAtencion, v => U().CuotaAntiguaAtencion = v);
+        NumCuota("Antigua: Atención desde (%)", 1, 100, 1, () => U().CuotaAntiguaAtencion, v => U().CuotaAntiguaAtencion = v);
+        _sincronizar.Add(() => { bool on = U().AvisarCuotas; foreach (var c in controlesCuota) c.Enabled = on; });
         Titulo(t, "Recursos");
         Numero(t, "RAM/VRAM: Atención (%)", 1, 100, 0, 1, () => U().RamAtencion, v => U().RamAtencion = v);
         Numero(t, "RAM/VRAM: Crítico (%)", 1, 100, 0, 1, () => U().RamCritico, v => U().RamCritico = v);
@@ -281,13 +290,18 @@ internal sealed class PreferenciasForm : Form
         t.Controls.Add(c);
     }
 
-    void Numero(TableLayoutPanel t, string etiqueta, decimal min, decimal max, int decimales, decimal paso, Func<double> get, Action<double> set)
+    void Numero(TableLayoutPanel t, string etiqueta, decimal min, decimal max, int decimales, decimal paso, Func<double> get, Action<double> set) =>
+        NumeroConControles(t, etiqueta, min, max, decimales, paso, get, set);
+
+    (Label, NumericUpDown) NumeroConControles(TableLayoutPanel t, string etiqueta, decimal min, decimal max, int decimales, decimal paso, Func<double> get, Action<double> set)
     {
+        var l = Etiqueta(etiqueta);
         var n = new NumericUpDown { Minimum = min, Maximum = max, DecimalPlaces = decimales, Increment = paso, Dock = DockStyle.Fill };
         n.ValueChanged += (_, _) => { if (_cargando) return; set((double)n.Value); AlCambiar(); };
         _sincronizar.Add(() => n.Value = Math.Clamp((decimal)get(), min, max));
-        t.Controls.Add(Etiqueta(etiqueta));
+        t.Controls.Add(l);
         t.Controls.Add(n);
+        return (l, n);
     }
 
     void Texto(TableLayoutPanel t, string etiqueta, Func<string> get, Action<string> set)

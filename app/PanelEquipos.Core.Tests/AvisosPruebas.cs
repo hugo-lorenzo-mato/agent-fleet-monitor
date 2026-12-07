@@ -306,4 +306,33 @@ public class AvisosPruebas
         Assert.Contains(r.Activos, a => a.Equipo == "Oficina" && a.Titulo.StartsWith("RAM"));
         Assert.Contains(r.Informativos, a => a.Equipo == "Móvil");
     }
+
+    [Fact]
+    public void AvisarCuotasDesactivado_NoGeneraAvisosActivosNiFrescosNiAntiguos()
+    {
+        var a = new Equipo
+        {
+            Nombre = "A", Acceso = "local", Sonda = "ok",
+            Claude = new CuentaClaude { Email = "a@example.com", Semanal = V(98, 30) },
+            Codex = new CuentaCodex { Email = "b@example.com", Semanal = V(92, 7200) },
+        };
+        var u = new Umbrales { AvisarCuotas = false };
+        var r = Evaluar(Flota(a), u);
+        Assert.Empty(r.Activos);
+        Assert.Null(Avisos.NivelCuota(99, u));
+        // La cuota antigua sigue apareciendo solo como Info (estado de datos).
+        Assert.Single(r.Informativos, av => av.Categoria == CategoriaAviso.Datos && av.Servicio == "Codex");
+    }
+
+    [Fact]
+    public void UmbralCuotaPersonalizado95_SoloAvisaDesde95()
+    {
+        var q92 = new Equipo { Nombre = "Q92", Acceso = "local", Sonda = "ok", Codex = new CuentaCodex { Email = "a@example.com", Semanal = V(92, 30) } };
+        var q95 = new Equipo { Nombre = "Q95", Acceso = "local", Sonda = "ok", Codex = new CuentaCodex { Email = "b@example.com", Semanal = V(95, 30) } };
+        var u = new Umbrales { CuotaAtencion = 95, CuotaCritico = 95 };
+        var r = Evaluar(Flota(q92, q95), u);
+        var av = Assert.Single(r.Activos);
+        Assert.Equal("Q95", av.Equipo);
+        Assert.Equal(Severidad.Critico, av.Severidad);
+    }
 }
