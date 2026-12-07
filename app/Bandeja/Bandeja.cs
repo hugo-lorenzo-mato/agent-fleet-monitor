@@ -211,18 +211,18 @@ internal sealed class Bandeja : ApplicationContext
         else Ocultar();
     }
 
-    void VerBarra(bool ver)
+    void VerBarra(bool ver, bool guardar = true)
     {
         _ajustes.Barra.Visible = ver;
-        Guardar();
+        if (guardar) Guardar();
         if (ver) { _barraOcultaPorSistema = false; _barra.Recolocar(null); _barra.Show(); }
         else _barra.Hide();
     }
 
-    void VerTira(bool ver)
+    void VerTira(bool ver, bool guardar = true)
     {
         _ajustes.Tira.Visible = ver;
-        Guardar();
+        if (guardar) Guardar();
         if (ver) { _tira.Recolocar(Guardada(_ajustes.Tira.X, _ajustes.Tira.Y)); _tira.Show(); }
         else _tira.Hide();
     }
@@ -240,13 +240,16 @@ internal sealed class Bandeja : ApplicationContext
         _preferencias.Activate();
     }
 
-    /// Copia en vivo las preferencias aceptadas y refresca todo.
-    void AplicarPreferencias(Ajustes nuevo)
+    /// Aplica las preferencias en tiempo real (guardar=false) o las persiste al
+    /// aceptar (guardar=true), refrescando barra, tira, ficha e icono al instante.
+    void AplicarPreferencias(Ajustes nuevo, bool guardar)
     {
+        if (_cerrando) return;
         // Las posiciones y el estado «fija» siguen siendo los de la sesion.
         nuevo.Ficha.Fija = _ajustes.Ficha.Fija;
         (nuevo.Ficha.X, nuevo.Ficha.Y, nuevo.Tira.X, nuevo.Tira.Y) = (_ajustes.Ficha.X, _ajustes.Ficha.Y, _ajustes.Tira.X, _ajustes.Tira.Y);
         bool barraAntes = _ajustes.Barra.Visible, tiraAntes = _ajustes.Tira.Visible;
+        string pestanaAntes = _ajustes.Ficha.PestanaInicial;
         _ajustes.Barra = nuevo.Barra;
         _ajustes.Tira = nuevo.Tira;
         _ajustes.Ficha = nuevo.Ficha;
@@ -255,15 +258,24 @@ internal sealed class Bandeja : ApplicationContext
         _ajustes.Globos = nuevo.Globos;
         _ajustes.Distro = nuevo.Distro;
         _ajustes.Normalizar();
-        Guardar();
+        if (guardar) Guardar();
 
         AplicarAjustesFicha();
         Reevaluar();
-        if (_ajustes.Barra.Visible != barraAntes || _ajustes.Barra.Visible) VerBarra(_ajustes.Barra.Visible);
-        if (_ajustes.Tira.Visible != tiraAntes || _ajustes.Tira.Visible) VerTira(_ajustes.Tira.Visible);
+        if (_ajustes.Barra.Visible != barraAntes || _ajustes.Barra.Visible) VerBarra(_ajustes.Barra.Visible, guardar: false);
+        if (_ajustes.Tira.Visible != tiraAntes || _ajustes.Tira.Visible) VerTira(_ajustes.Tira.Visible, guardar: false);
         if (_ficha.Visible)
         {
-            if (_ficha.Fija) { _ficha.SiempreEncima = _ajustes.Ficha.SiempreEncima; _ficha.Recolocar(null); }
+            if (_ficha.Fija)
+            {
+                if (_ajustes.Ficha.PestanaInicial != pestanaAntes)
+                {
+                    _ficha.R.Filtro = _ajustes.Ficha.PestanaInicial;
+                    _ficha.R.EquipoFoco = null;
+                }
+                _ficha.SiempreEncima = _ajustes.Ficha.SiempreEncima;
+                _ficha.Recolocar(null);
+            }
             else Ocultar();
         }
     }

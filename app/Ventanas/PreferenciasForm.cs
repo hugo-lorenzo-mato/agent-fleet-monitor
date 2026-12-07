@@ -9,20 +9,24 @@ namespace PanelEquipos;
 internal sealed class PreferenciasForm : Form
 {
     readonly Ajustes _a;
+    readonly Ajustes _original;
     readonly Func<Estado?> _datos;
-    readonly Action<Ajustes> _aplicar;
+    readonly Action<Ajustes, bool> _aplicar;
     readonly Fuentes _fuentes = new();
     readonly TabControl _pestanas = new() { Dock = DockStyle.Fill };
     readonly Panel _vista = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = ColorTranslator.FromHtml("#1F2328") };
     readonly PictureBox _imagen = new() { SizeMode = PictureBoxSizeMode.AutoSize, Location = new Point(16, 40) };
     readonly Label _titulo = new() { AutoSize = true, Location = new Point(16, 12), ForeColor = Color.Gainsboro };
     readonly List<Action> _sincronizar = new();
-    readonly System.Windows.Forms.Timer _retraso = new() { Interval = 120 };
+    readonly System.Windows.Forms.Timer _retraso = new() { Interval = 80 };
     bool _cargando;
+    bool _pendienteEnVivo;
+    bool _aceptado;
 
-    public PreferenciasForm(Ajustes copia, Func<Estado?> datos, Action<Ajustes> aplicar)
+    public PreferenciasForm(Ajustes copia, Func<Estado?> datos, Action<Ajustes, bool> aplicar)
     {
         _a = copia;
+        _original = copia.Clonar();
         _datos = datos;
         _aplicar = aplicar;
 
@@ -50,18 +54,30 @@ internal sealed class PreferenciasForm : Form
         _pestanas.TabPages.Add(PestanaAvisos());
         _pestanas.SelectedIndexChanged += (_, _) => Previsualizar();
 
+        var pie = new TableLayoutPanel
+        {
+            Dock = DockStyle.Bottom, ColumnCount = 2, AutoSize = true,
+            Padding = new Padding(10, 6, 8, 6),
+        };
+        pie.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        pie.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var avisoVivo = new Label
+        {
+            Text = "Los cambios se ven en tiempo real · Cancelar deshace todo",
+            AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = SystemColors.GrayText,
+        };
         var botones = new FlowLayoutPanel
         {
-            Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, AutoSize = true,
-            Padding = new Padding(8), WrapContents = false,
+            FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Anchor = AnchorStyles.Right,
+            WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty,
         };
         var cancelar = new Button { Text = "Cancelar", AutoSize = true, DialogResult = DialogResult.Cancel };
-        var aplicarB = new Button { Text = "Aplicar", AutoSize = true };
         var aceptar = new Button { Text = "Aceptar", AutoSize = true };
         cancelar.Click += (_, _) => Close();
-        aplicarB.Click += (_, _) => Aplicar();
-        aceptar.Click += (_, _) => { Aplicar(); Close(); };
-        botones.Controls.AddRange(new Control[] { cancelar, aplicarB, aceptar });
+        aceptar.Click += (_, _) => Aceptar();
+        botones.Controls.AddRange(new Control[] { cancelar, aceptar });
+        pie.Controls.Add(avisoVivo, 0, 0);
+        pie.Controls.Add(botones, 1, 0);
         AcceptButton = aceptar;
         CancelButton = cancelar;
 
@@ -72,7 +88,7 @@ internal sealed class PreferenciasForm : Form
         division.Panel1.Controls.Add(_pestanas);
         division.Panel2.Controls.Add(_vista);
         Controls.Add(division);
-        Controls.Add(botones);
+        Controls.Add(pie);
         Load += (_, _) =>
         {
             division.SplitterDistance = (int)(430 * DeviceDpi / 96.0);
@@ -80,7 +96,18 @@ internal sealed class PreferenciasForm : Form
             Previsualizar();
         };
 
-        _retraso.Tick += (_, _) => { _retraso.Stop(); PintarVista(); };
+        _retraso.Tick += (_, _) =>
+        {
+            _retraso.Stop();
+            PintarVista();
+            if (_pendienteEnVivo)
+            {
+                _pendienteEnVivo = false;
+                var vivo = _a.Clonar();
+                vivo.Normalizar();
+                _aplicar(vivo, false);
+            }
+        };
     }
 
     // ---- Pestañas ---------------------------------------------------------------
@@ -179,7 +206,7 @@ internal sealed class PreferenciasForm : Form
         Numero(t, "Datos del monitor viejos tras (s)", 90, 3600, 0, 30, () => U().DatosViejosSeg, v => U().DatosViejosSeg = (int)v);
         Texto(t, "Distribución WSL del recolector", () => _a.Distro, v => _a.Distro = v);
         var defecto = new Button { Text = "Valores por defecto", AutoSize = true, Margin = new Padding(3, 12, 3, 3) };
-        defecto.Click += (_, _) => { _a.Umbrales = new Umbrales(); Sincronizar(); Previsualizar(); };
+        defecto.Click += (_, _) => { _a.Umbrales = new Umbrales(); Sincronizar(); AlCambiar(); };
         t.Controls.Add(defecto);
         t.SetColumnSpan(defecto, 2);
         return p;
@@ -229,7 +256,7 @@ internal sealed class PreferenciasForm : Form
     void Casilla(TableLayoutPanel t, string texto, Func<bool> get, Action<bool> set)
     {
         var c = new CheckBox { Text = texto, AutoSize = true, Margin = new Padding(3, 6, 3, 3) };
-        c.CheckedChanged += (_, _) => { if (_cargando) return; set(c.Checked); Previsualizar(); };
+        c.CheckedChanged += (_, _) => { if (_cargando) return; set(c.Checked); AlCambiar(); };
         _sincronizar.Add(() => c.Checked = get());
         t.Controls.Add(c);
         t.SetColumnSpan(c, 2);
@@ -243,7 +270,7 @@ internal sealed class PreferenciasForm : Form
         {
             if (_cargando || c.SelectedIndex < 0) return;
             set(opciones[c.SelectedIndex].valor);
-            Previsualizar();
+            AlCambiar();
         };
         _sincronizar.Add(() =>
         {
@@ -257,7 +284,7 @@ internal sealed class PreferenciasForm : Form
     void Numero(TableLayoutPanel t, string etiqueta, decimal min, decimal max, int decimales, decimal paso, Func<double> get, Action<double> set)
     {
         var n = new NumericUpDown { Minimum = min, Maximum = max, DecimalPlaces = decimales, Increment = paso, Dock = DockStyle.Fill };
-        n.ValueChanged += (_, _) => { if (_cargando) return; set((double)n.Value); Previsualizar(); };
+        n.ValueChanged += (_, _) => { if (_cargando) return; set((double)n.Value); AlCambiar(); };
         _sincronizar.Add(() => n.Value = Math.Clamp((decimal)get(), min, max));
         t.Controls.Add(Etiqueta(etiqueta));
         t.Controls.Add(n);
@@ -281,14 +308,32 @@ internal sealed class PreferenciasForm : Form
         finally { _cargando = false; }
     }
 
-    void Aplicar()
+    void Aceptar()
     {
+        _retraso.Stop();
+        _pendienteEnVivo = false;
+        _aceptado = true;
         _a.Normalizar();
-        Sincronizar();
-        _aplicar(_a.Clonar());
+        _aplicar(_a.Clonar(), true);
+        Close();
     }
 
-    // ---- Vista previa ----------------------------------------------------------
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        _retraso.Stop();
+        if (!_aceptado) _aplicar(_original.Clonar(), false);
+        base.OnFormClosing(e);
+    }
+
+    // ---- Vista previa y aplicacion en vivo -------------------------------------
+
+    void AlCambiar()
+    {
+        if (_cargando || !IsHandleCreated) return;
+        _pendienteEnVivo = true;
+        _retraso.Stop();
+        _retraso.Start();
+    }
 
     void Previsualizar()
     {
