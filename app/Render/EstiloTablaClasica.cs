@@ -107,10 +107,12 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
         if (finales.Count > 0)
         {
             int wf = finales.Max(z => l.Ancho(z.t, fN));
+            int pasoF = hV + fila;
             for (int k = 0; k < finales.Count; k++)
             {
-                int yk = k == 0 ? padY : ys[Math.Min(k - 1, ys.Length - 1)] + (hV - fN.Height) / 2;
+                int yk = k == 0 ? padY : (k - 1 < ys.Length ? ys[k - 1] : y0 + (k - 1) * pasoF) + (hV - fN.Height) / 2;
                 l.Texto(finales[k].t, fN, finales[k].col, x, yk);
+                alto = Math.Max(alto, yk + fN.Height + padY);
             }
             x += wf + hueco;
         }

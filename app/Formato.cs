@@ -149,7 +149,7 @@ internal static class Formato
         return modo switch
         {
             ModoAntiguos.Ocultar => null,
-            ModoAntiguos.MostrarEdad => d.At is long at ? $"{v} ·{PanelEquipos.Texto.Edad(Ahora - at).Replace(" ", "")}" : "~" + v,
+            ModoAntiguos.MostrarEdad => d.At is long at ? $"{v}·{PanelEquipos.Texto.Edad(Ahora - at).Replace(" ", "")}" : "~" + v,
             _ => "~" + v,
         };
     }

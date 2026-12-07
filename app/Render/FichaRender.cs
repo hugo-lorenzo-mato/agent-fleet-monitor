@@ -137,7 +137,7 @@ internal sealed class FichaRender
         if (Fija)
         {
             int t = l.S(18);
-            var rx = new Rectangle(der - t, y + l.S(2), t, t);
+            var rx = new Rectangle(der - t, y + (fTit.Height - t) / 2, t, t);
             if (l.Pinta)
             {
                 int m = l.S(4);
@@ -427,54 +427,84 @@ internal sealed class FichaRender
             l.Texto("Ese equipo ya no está en los datos.", l.F("normal"), Formato.Tenue, izq, y);
             return y + l.F("normal").Height + l.S(10);
         }
-        int cw = l.S(AnchoBase) - l.S(32);
-        int alto = Tarjeta(l.Medidor(), q, izq, izq + cw, 0, Analisis.SalidaMayoritaria(Datos)?.salida);
-        if (l.Pinta) Tarjeta(l, q, izq, izq + cw, y, Analisis.SalidaMayoritaria(Datos)?.salida);
+        int cw = Math.Min(der - izq, l.S(AnchoBase) - l.S(32));
+        int xCard = izq + (der - izq - cw) / 2;
+        int alto = Tarjeta(l.Medidor(), q, xCard, xCard + cw, 0, Analisis.SalidaMayoritaria(Datos)?.salida);
+        if (l.Pinta) Tarjeta(l, q, xCard, xCard + cw, y, Analisis.SalidaMayoritaria(Datos)?.salida);
         y += alto + l.S(12);
         foreach (var a in Avisos.DeEquipo(q.Nombre, incluirInfo: true))
-            y = FilaAviso(l, a, izq, izq + cw, y) + l.S(6);
+            y = FilaAviso(l, a, xCard, xCard + cw, y) + l.S(6);
         return y;
     }
 
     // ---- Lista compacta -------------------------------------------------------
     int Lista(Lienzo l, List<Equipo> eqs, int izq, int der, int y)
     {
-        int w = der - izq;
+        int w = der - izq, pad = l.S(12);
         Font fH = l.F("micro"), fN = l.F("fuerte"), fV = l.F("num"), fP = l.F("peq");
-        int[] xs = { izq + l.S(12), izq + (int)(w * 0.25), izq + (int)(w * 0.43), izq + (int)(w * 0.60), izq + (int)(w * 0.72), der - l.S(12) };
-        string[] hdr = { "EQUIPO", "CLAUDE", "CODEX", "SESIONES", "SISTEMA", "DATOS" };
+
+        // Posiciones dinamicas: si se ocultan columnas (p. ej. Solo cuotas),
+        // las visibles reparten el ancho sin dejar huecos vacios.
+        var textosDatos = eqs.Select(q => q.LecturaActual == true ? "ahora" : q.Lectura is long le ? PanelEquipos.Texto.Hace(le, Ahora) : "—").ToList();
+        int wDatos = Math.Max(l.Ancho("DATOS", fH), textosDatos.Count > 0 ? textosDatos.Max(t => l.Ancho(t, fP)) : 0) + l.S(16);
+        int xDatos = der - pad;
+        int xFinCols = xDatos - wDatos;
+
+        var activas = new List<(string id, string hdr, double peso)> { ("equipo", "EQUIPO", 28) };
+        if (Contenido.Claude) activas.Add(("claude", "CLAUDE", 18));
+        if (Contenido.Codex) activas.Add(("codex", "CODEX", 18));
+        if (Contenido.Sesiones) activas.Add(("sesiones", "SESIONES", 13));
+        if (Contenido.Recursos != ModoRecursos.Nunca) activas.Add(("sistema", "SISTEMA", 23));
+
+        double sumaPesos = activas.Sum(c => c.peso);
+        int anchoDisp = Math.Max(l.S(200), xFinCols - (izq + pad));
+        var colPos = new Dictionary<string, (int x, int ancho)>();
+        int xCur = izq + pad;
+        for (int i = 0; i < activas.Count; i++)
+        {
+            int cw = i == activas.Count - 1
+                ? Math.Max(l.S(40), xFinCols - xCur)
+                : (int)Math.Round(anchoDisp * (activas[i].peso / sumaPesos));
+            colPos[activas[i].id] = (xCur, Math.Max(l.S(30), cw - l.S(8)));
+            xCur += cw;
+        }
+
         int hRow = Math.Max(fN.Height, fV.Height) + l.S(12);
         int hTotal = fH.Height + l.S(14) + eqs.Count * hRow;
         l.RedondeadoConBorde(Formato.Tarjeta, Formato.Linea, new Rectangle(izq, y, w, hTotal), l.S(10));
         l.FondoTexto = Formato.Tarjeta;
         int yr = y + l.S(8);
-        bool[] visible = { true, Contenido.Claude, Contenido.Codex, Contenido.Sesiones, Contenido.Recursos != ModoRecursos.Nunca, true };
-        for (int i = 0; i < hdr.Length; i++)
-            if (visible[i]) l.Texto(hdr[i], fH, Formato.Tenue, xs[i], yr, derecha: i == 5);
+        foreach (var (id, hdr, _) in activas)
+            l.Texto(hdr, fH, Formato.Tenue, colPos[id].x, yr);
+        l.Texto("DATOS", fH, Formato.Tenue, xDatos, yr, derecha: true);
         yr += fH.Height + l.S(6);
 
-        foreach (var q in eqs)
+        for (int idx = 0; idx < eqs.Count; idx++)
         {
+            var q = eqs[idx];
             l.Linea(Formato.LineaSuave, izq + l.S(8), yr, der - l.S(8), yr);
             int yt = yr + l.S(6);
             bool online = Analisis.EnLinea(q);
             var sev = Avisos.MaximaDe(q.Nombre);
             int d = l.S(8);
             Color dot = !online ? Formato.Gris : sev is { } s ? Formato.PorSeveridad(s) : Formato.Verde;
-            l.Punto(dot, xs[0], yt + (fN.Height - d) / 2, d);
-            l.Texto(q.Nombre, fN, online ? Formato.Texto : Formato.Tenue, xs[0] + d + l.S(8), yt, xs[1] - xs[0] - d - l.S(16), corta: true);
+            var (xEq, wEq) = colPos["equipo"];
+            l.Punto(dot, xEq, yt + (fN.Height - d) / 2, d);
+            l.Texto(q.Nombre, fN, online ? Formato.Texto : Formato.Tenue, xEq + d + l.S(8), yt, Math.Max(l.S(30), wEq - d - l.S(8)), corta: true);
             int yv = yt + (fN.Height - fV.Height) / 2;
-            if (Contenido.Claude) CeldaCuota(l, Analisis.PeorClaude(q.Claude, Ahora, Contenido.Cinco), xs[1], yv, fV, fP, xs[2] - xs[1] - l.S(8));
-            if (Contenido.Codex) CeldaCuota(l, Analisis.PeorCodex(q.Codex, Ahora, Contenido.Cinco), xs[2], yv, fV, fP, xs[3] - xs[2] - l.S(8));
             int yp = yt + (fN.Height - fP.Height) / 2;
-            if (Contenido.Sesiones)
+            if (colPos.TryGetValue("claude", out var cCl))
+                CeldaCuota(l, Analisis.PeorClaude(q.Claude, Ahora, Contenido.Cinco), cCl.x, yv, yp, fV, fP, cCl.ancho);
+            if (colPos.TryGetValue("codex", out var cCx))
+                CeldaCuota(l, Analisis.PeorCodex(q.Codex, Ahora, Contenido.Cinco), cCx.x, yv, yp, fV, fP, cCx.ancho);
+            if (colPos.TryGetValue("sesiones", out var cSe))
             {
                 var ses = Analisis.SesionesVivas(q, Datos, Ahora, Umbrales.DatosViejosSeg);
                 string st = ses is null ? "—" : $"{ses.ClaudeActivas + ses.CodexActivas}/{ses.Claude + ses.Codex}"
                     + (Contenido.Subagentes && ses.ClaudeAgentes + ses.CodexAgentes > 0 ? $" +{ses.ClaudeAgentes + ses.CodexAgentes}" : "");
-                l.Texto(st, fP, ses is null ? Formato.Gris : Formato.Texto, xs[3], yp);
+                l.Texto(st, fP, ses is null ? Formato.Gris : Formato.Texto, cSe.x, yp, cSe.ancho, corta: true);
             }
-            if (Contenido.Recursos != ModoRecursos.Nunca)
+            if (colPos.TryGetValue("sistema", out var cSi))
             {
                 var avs = Avisos.DeEquipo(q.Nombre).Where(a => a.Categoria is CategoriaAviso.Recursos or CategoriaAviso.Conexion).ToList();
                 string sis; Color sc;
@@ -482,10 +512,11 @@ internal sealed class FichaRender
                 else if (avs.Count > 0) { sis = avs[0].Corto + (avs.Count > 1 ? $" +{avs.Count - 1}" : ""); sc = Formato.PorSeveridad(avs[0].Severidad); }
                 else if (q.Recursos is { } r) { sis = Contenido.Recursos == ModoRecursos.Siempre ? $"CPU {Formato.Pct(r.Cpu)} · RAM {Formato.Pct(r.RamPct)}" : "OK"; sc = Contenido.Recursos == ModoRecursos.Siempre ? Formato.Tenue : Formato.Verde; }
                 else { sis = "—"; sc = Formato.Gris; }
-                l.Texto(sis, fP, sc, xs[4], yp, xs[5] - xs[4] - l.S(60), corta: true);
+                l.Texto(sis, fP, sc, cSi.x, yp, cSi.ancho, corta: true);
             }
-            string datos = q.LecturaActual == true ? "ahora" : q.Lectura is long le ? PanelEquipos.Texto.Hace(le, Ahora) : "—";
-            l.Texto(datos, fP, q.LecturaActual == true ? Formato.Tenue : Formato.Amarillo, xs[5], yp, derecha: true);
+            string datos = textosDatos[idx];
+            Color colDatos = q.LecturaActual == true ? Formato.Tenue : q.Lectura is long ? Formato.Amarillo : Formato.Gris;
+            l.Texto(datos, fP, colDatos, xDatos, yp, derecha: true);
             var fila = new Rectangle(izq, yr, w, hRow);
             string nom = q.Nombre;
             l.Clic(fila, () => IrA("equipo", nom));
@@ -495,14 +526,14 @@ internal sealed class FichaRender
         return y + hTotal + l.S(8);
     }
 
-    void CeldaCuota(Lienzo l, CuotaDom? d, int x, int y, Font fV, Font fP, int w)
+    void CeldaCuota(Lienzo l, CuotaDom? d, int x, int yv, int yp, Font fV, Font fP, int w)
     {
         if (d is not { } v || Formato.Cifra(v, Contenido.DatosAntiguos) is not string t)
         {
-            l.Texto("—", fP, Formato.Gris, x, y);
+            l.Texto("—", fP, Formato.Gris, x, yp);
             return;
         }
-        l.Texto(t, fV, Formato.ColorCifra(v, false, Formato.Tarjeta), x, y, w, corta: true);
+        l.Texto(t, fV, Formato.ColorCifra(v, false, Formato.Tarjeta), x, yv, w, corta: true);
     }
 
     // ---- Tarjeta 3C completa ---------------------------------------------------
@@ -858,9 +889,11 @@ internal sealed class FichaRender
             }
             else l.Texto("—", fP, Formato.Gris, xs[2], yt + l.S(1));
 
+            string enc = q.Recursos?.EncendidoS is long e ? Formato.Duracion(e) : "—";
+            int wEnc = Math.Max(l.Ancho(enc, fNp), l.Ancho("ENCENDIDO", fMi)) + l.S(12);
             l.Texto(online ? Via(q) : "—", fP, Formato.Tenue, xs[3], yt + l.S(1), xs[4] - xs[3] - l.S(8), corta: true);
-            l.Texto(q.Recursos?.Salida ?? "—", fP, Formato.Tenue, xs[4], yt + l.S(1), xs[5] - xs[4] - l.S(70), corta: true);
-            l.Texto(q.Recursos?.EncendidoS is long e ? Formato.Duracion(e) : "—", fNp, Formato.Tenue, xs[5], yt + l.S(1), derecha: true);
+            l.Texto(q.Recursos?.Salida ?? "—", fP, Formato.Tenue, xs[4], yt + l.S(1), Math.Max(l.S(30), xs[5] - xs[4] - wEnc), corta: true);
+            l.Texto(enc, fNp, Formato.Tenue, xs[5], yt + l.S(1), derecha: true);
             yr += hRow;
         }
         l.FondoTexto = Formato.Fondo;

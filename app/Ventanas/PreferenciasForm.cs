@@ -400,7 +400,7 @@ internal sealed class PreferenciasForm : Form
         var r = new FichaRender
         {
             Datos = datos, Avisos = avisos, Contenido = _a.Contenido, Umbrales = umbrales, Estilo = _a.Ficha.Estilo,
-            Filtro = filtro, Columnas = Math.Max(1, _a.Ficha.Columnas), SiempreEncima = _a.Ficha.SiempreEncima,
+            Filtro = filtro, Columnas = _a.Ficha.Estilo == EstiloFicha.ListaCompacta ? 1 : Math.Max(1, _a.Ficha.Columnas), SiempreEncima = _a.Ficha.SiempreEncima,
             ProximaTick = Environment.TickCount64 + 42_000,
         };
         var med = new Lienzo(null, escala, _fuentes, Formato.Fondo);

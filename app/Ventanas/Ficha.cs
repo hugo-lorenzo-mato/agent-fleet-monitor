@@ -204,7 +204,9 @@ internal sealed class Ficha : Flotante
     {
         int margen = (int)Math.Round(24 * DeviceDpi / 96.0);
         int nEqs = Math.Max(1, R.Visibles("todos").Count(q => q.Recursos != null || q.SshFallando || q.TieneAgentes));
-        int ColsMax() => Math.Clamp((area.Width - margen) / Math.Max(1, S(R.AnchoBase)), 1, 3);
+        int ColsMax() => R.Estilo == EstiloFicha.ListaCompacta
+            ? 1
+            : Math.Clamp((area.Width - margen) / Math.Max(1, S(R.AnchoBase)), 1, 3);
 
         Zoom = ZoomPedido;
         if (ColumnasPedidas > 0)

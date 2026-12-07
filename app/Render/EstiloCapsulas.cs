@@ -28,20 +28,34 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         if (c.EnBarra)
         {
             m.Alto = c.Alto > 0 ? c.Alto : l.S(46);
-            m.CapH = una ? Math.Min(m.Alto - l.S(4), l.S(38)) : Math.Min(m.Alto - l.S(2), l.S(43));
-            // Dos lineas de texto siempre caben, aunque la barra sea baja.
-            if (!una) m.CapH = Math.Max(m.CapH, Math.Min(m.Alto, m.Nom.Height + m.Val.Height + l.S(4)));
+            m.CapH = una ? Math.Min(m.Alto - l.S(4), l.S(38)) : Math.Min(m.Alto - l.S(4), l.S(42));
             (m.Gap, m.PadX, m.PadM) = (l.S(6), l.S(una ? 10 : 9), l.S(4));
         }
         else
         {
-            m.Alto = una ? l.S(40) : Math.Max(l.S(48), m.Nom.Height + m.Val.Height + l.S(14));
+            int hDos = Math.Max(m.Nom.Height, m.Tag.Height + l.S(2)) + Math.Max(m.Lbl.Height, m.Val.Height);
+            m.Alto = una
+                ? Math.Max(l.S(42), Math.Max(m.Nom.Height, m.Tag.Height + l.S(4)) + l.S(16))
+                : Math.Max(l.S(52), hDos + l.S(20));
             m.CapH = m.Alto - l.S(8);
             (m.Gap, m.PadX, m.PadM) = (l.S(8), l.S(11), l.S(6));
         }
         m.CapY = (m.Alto - m.CapH) / 2;
         m.Radio = l.S(7);
         return m;
+    }
+
+    /// En la barra de 46 px con 2 filas y tamaño Grande, ajusta suavemente la
+    /// escala del lienzo para que ambas filas respiren dentro de CapH sin tocar el borde.
+    static Lienzo AjustarEscalaDosFilas(Lienzo l, ContextoResumen c, DisposicionBarra d)
+    {
+        if (!c.EnBarra || d == DisposicionBarra.UnaFila) return l;
+        int alto = c.Alto > 0 ? c.Alto : l.S(46);
+        int capH = Math.Min(alto - l.S(4), l.S(42));
+        int hNecesario = Math.Max(l.F("b2nom").Height, l.F("b2tag").Height + 2) + Math.Max(l.F("b2lbl").Height, l.F("b2val").Height) + 6;
+        if (hNecesario <= capH || hNecesario <= 0) return l;
+        float factor = Math.Clamp((float)capH / hNecesario, 0.78f, 1f);
+        return l.ConEscala(l.Escala * factor);
     }
 
     public Size Componer(Lienzo l, ContextoResumen c)
@@ -53,16 +67,17 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             ? new[] { DisposicionBarra.UnaFila, DisposicionBarra.DosFilas, DisposicionBarra.Compacta }
             : new[] { c.Disposicion };
 
-        var med = l.Medidor();
         (DisposicionBarra d, int visibles) plan = (orden[^1], items.Count);
         foreach (var d in orden)
         {
+            var med = AjustarEscalaDosFilas(l.Medidor(), c, d);
             int v = CuantosCaben(med, c, Medidas(med, c, p, d), items, max);
             plan = (d, v);
             if (v == items.Count) break;
         }
-        var m = Medidas(l, c, p, plan.d);
-        int ancho = Pintar(l, c, m, items, plan.visibles);
+        var lUso = AjustarEscalaDosFilas(l, c, plan.d);
+        var m = Medidas(lUso, c, p, plan.d);
+        int ancho = Pintar(lUso, c, m, items, plan.visibles);
         return new Size(ancho, m.Alto);
     }
 
@@ -172,6 +187,15 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         return w;
     }
 
+    /// Centra verticalmente una pila de 2 filas dentro de la cápsula.
+    static (int yTop, int yBot) CentrarDosFilas(int capY, int capH, int hTop, int hBot)
+    {
+        int sobrante = capH - hTop - hBot;
+        int gapY = Math.Clamp(sobrante / 3, 1, 5);
+        int yTop = capY + Math.Max(1, (capH - hTop - gapY - hBot) / 2);
+        return (yTop, yTop + hTop + gapY);
+    }
+
     static int Capsula(Lienzo l, ContextoResumen c, M m, InfoEquipo it, int x)
     {
         var p = m.P;
@@ -207,7 +231,7 @@ internal sealed class EstiloCapsulas : IEstiloResumen
                 w = m.PadX + Math.Max(dsep + l.Ancho(nombre, m.Nom), l.Ancho(est, m.Tag)) + m.PadX;
                 Marco(l, m, bg, bd, prob ? acento : null, x, w);
                 l.FondoTexto = bg;
-                int y1 = capY + l.S(3), y2 = capY + capH - m.Tag.Height - l.S(3);
+                var (y1, y2) = CentrarDosFilas(capY, capH, m.Nom.Height, m.Tag.Height);
                 l.Punto(dot, x + m.PadX, y1 + (m.Nom.Height - dd) / 2, dd);
                 l.Texto(nombre, m.Nom, it.Online ? p.Txt : p.Tenue, x + m.PadX + dsep, y1);
                 l.Texto(est, m.Tag, estC, x + m.PadX, y2);
@@ -237,7 +261,7 @@ internal sealed class EstiloCapsulas : IEstiloResumen
                 w = m.PadX + Math.Max(dsep + l.Ancho(nombre, m.Nom), l.Ancho(det, m.Val)) + m.PadX;
                 Marco(l, m, bg, bd, prob ? acento : null, x, w);
                 l.FondoTexto = bg;
-                int y1 = capY + l.S(3), y2 = capY + capH - m.Val.Height - l.S(3);
+                var (y1, y2) = CentrarDosFilas(capY, capH, m.Nom.Height, m.Val.Height);
                 l.Punto(dot, x + m.PadX, y1 + (m.Nom.Height - dd) / 2, dd);
                 l.Texto(nombre, m.Nom, prob ? acento : p.Txt, x + m.PadX + dsep, y1);
                 l.Texto(det, m.Val, dc, x + m.PadX, y2);
@@ -307,16 +331,19 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             int w = m.PadX + Math.Max(wTop, wBot) + m.PadX;
             Marco(l, m, bg, bd, prob ? acento : null, x, w);
             l.FondoTexto = bg;
-            int yTop = capY + l.S(2);
-            int yBot = capY + capH - Math.Max(m.Lbl.Height, m.Val.Height) - l.S(2);
-            l.Punto(dot, x + m.PadX, yTop + (m.Nom.Height - dd) / 2, dd);
-            l.Texto(nombre, m.Nom, p.Txt, x + m.PadX + dsep, yTop);
+            int bhBadge = m.Tag.Height + l.S(2);
+            int hTop = arriba != null ? Math.Max(m.Nom.Height, bhBadge) : m.Nom.Height;
+            int hBot = Math.Max(m.Lbl.Height, m.Val.Height);
+            var (yTop, yBot) = CentrarDosFilas(capY, capH, hTop, hBot);
+            int yNom = yTop + (hTop - m.Nom.Height) / 2;
+            l.Punto(dot, x + m.PadX, yNom + (m.Nom.Height - dd) / 2, dd);
+            l.Texto(nombre, m.Nom, p.Txt, x + m.PadX + dsep, yNom);
             if (arriba != null && l.Pinta)
             {
-                int bx = x + w - m.PadX - wBadge, bh = m.Tag.Height + l.S(2);
-                int by = yTop + (m.Nom.Height - bh) / 2;
+                int bx = x + w - m.PadX - wBadge;
+                int by = yTop + (hTop - bhBadge) / 2;
                 var fondo = arribaEsProb ? probBg : actBg;
-                l.Redondeado(fondo, new Rectangle(bx, by, wBadge, bh), l.S(4));
+                l.Redondeado(fondo, new Rectangle(bx, by, wBadge, bhBadge), l.S(4));
                 l.FondoTexto = fondo;
                 l.Texto(arriba, m.Tag, arribaEsProb ? probFg : p.Txt, bx + l.S(5), by + l.S(1));
                 l.FondoTexto = bg;
@@ -324,7 +351,7 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             int xb = x + m.PadX;
             foreach (var (t, f, col) in segs)
             {
-                l.Texto(t, f, col, xb, yBot + (m.Val.Height - f.Height) / 2);
+                l.Texto(t, f, col, xb, yBot + (hBot - f.Height) / 2);
                 xb += l.Ancho(t, f);
             }
             l.FondoTexto = p.Fondo;

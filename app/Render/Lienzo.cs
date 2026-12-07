@@ -89,6 +89,9 @@ internal sealed class Lienzo
     /// Mismo tamaño de letra y escala, sin pintar (para medir).
     public Lienzo Medidor() => new(null, Escala, _fuentes, FondoTexto);
 
+    /// Copia del lienzo con otra escala (conserva Graphics si pinta).
+    public Lienzo ConEscala(float nuevaEscala) => new(G, nuevaEscala, _fuentes, FondoTexto);
+
     public int S(double v) => (int)Math.Round(v * Escala);
     public Font F(string clave) => _fuentes.Obtener(clave, Escala);
 
