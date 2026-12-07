@@ -10,15 +10,33 @@ internal static class Program
         {
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             double zoom = args.Length > 4 ? double.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture) : 1.25;
-            var datos = System.Text.Json.JsonSerializer.Deserialize<Estado>(File.ReadAllText(args[1]));
-            using (var ficha = new Ficha { ZoomPedido = zoom, Datos = datos, UltimaLectura = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 18, Proxima = Environment.TickCount64 + 42_000 })
-            using (var bmp = ficha.Renderizar(args.Length > 6 ? new Rectangle(0, 0, int.Parse(args[5]), int.Parse(args[6])) : null)) bmp.Save(args[2], System.Drawing.Imaging.ImageFormat.Png);
-            using (var res = new Resumen(enBarra: true) { Datos = datos })
-            using (var bmp = res.Renderizar(unaFila: true)) bmp.Save(args[3], System.Drawing.Imaging.ImageFormat.Png);
+            var datos = Estado.Leer(File.ReadAllText(args[1]));
+            var ajustes = new Ajustes();
+            var avisos = Avisos.Evaluar(datos, ajustes.Umbrales, null, RelojSistema.Instancia);
+            using (var ficha = new Ficha { ZoomPedido = zoom })
+            {
+                ficha.R.Datos = datos;
+                ficha.R.Avisos = avisos;
+                ficha.R.OcultarCorreos = true;
+                ficha.R.ProximaTick = Environment.TickCount64 + 42_000;
+                Rectangle? area = args.Length > 6 ? new Rectangle(0, 0, int.Parse(args[5]), int.Parse(args[6])) : null;
+                using var bmp = ficha.Renderizar(area);
+                bmp.Save(args[2], System.Drawing.Imaging.ImageFormat.Png);
+            }
+            using (var fuentes = new Fuentes())
+            {
+                var c = new ContextoResumen
+                {
+                    Datos = datos, Avisos = avisos, Contenido = ajustes.Contenido, Umbrales = ajustes.Umbrales,
+                    EnBarra = true, Alto = 46, AnchoMaximo = 1800, ProximaTick = Environment.TickCount64 + 42_000,
+                };
+                using var bmp = SeleccionResumen.Bitmap(SeleccionResumen.Barra(ajustes.Barra.Estilo), c, 1f, fuentes);
+                bmp.Save(args[3], System.Drawing.Imaging.ImageFormat.Png);
+            }
             return;
         }
 
-        // Capturas para el README (correos tapados): --capturas estado.json carpeta
+        // Capturas para el README (anonimizadas, correos tapados): --capturas estado.json carpeta
         if (args.Length == 3 && args[0] == "--capturas")
         {
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);

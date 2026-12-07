@@ -17,9 +17,13 @@
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
-    <Version>1.1.0</Version>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Version>1.2.0</Version>
+    <!-- El dominio y sus pruebas viven en subcarpetas con su propio proyecto. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);PanelEquipos.Core/**;PanelEquipos.Core.Tests/**;out/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="agent-fleet-monitor.ico" />
+    <ProjectReference Include="PanelEquipos.Core/PanelEquipos.Core.csproj" />
   </ItemGroup>
 </Project>

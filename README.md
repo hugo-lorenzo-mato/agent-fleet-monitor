@@ -73,12 +73,13 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 |---|---|
 | **Quotas per machine** | Claude's 5-hour, weekly and per-model limits; Codex's weekly limit. Accounts shared between machines are merged and marked "también en X" (also on X). |
 | **Sessions and subagents** | `×N` open sessions (white if any is working) and `+N` subagents working. Idle subagents are not counted. |
-| **Resources** | CPU, RAM, GPU (load, VRAM and temperature), disk, I/O and network; flagged from 70 %. |
+| **Resources** | CPU, RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, disk < 20 % free. |
 | **Tailscale (optional)** | Online or not, direct or relayed connection, exit node and last seen. |
-| **Always at hand** | Tray icon with the highest fresh quota, clean per-machine capsules integrated inside the Windows 11 taskbar (48 px, dark/light theme, hides in fullscreen), and a tabbed detail card opening on **Con agentes** by default. |
-| **Alerts** | Notification when a quota reaches 85 %. |
+| **Always at hand** | Tray icon with the highest fresh quota, a summary integrated inside the Windows 11 taskbar (Capsules, Compact table or Minimal; DPI-aware, hides in fullscreen), a movable floating strip (Classic v1 table or Capsules) and a tabbed detail card opening on **Con agentes** by default. |
+| **Alerts** | A single source of truth for the taskbar, the strip, the card (**Avisos** tab with "N avisos · M equipos", one row per cause), the icon and the notifications. Info · Attention · Critical severities; thresholds are configurable. |
+| **Preferences…** | Native window with Barra · Tira flotante · Ficha · Contenido · Avisos tabs and a live preview drawn by the app's own renderers. |
 | **Unobtrusive** | Never steals focus, stays out of Alt+Tab and never covers the system flyouts. |
-| **Adaptive** | Three sizes; if the card does not fit the screen, machines are split into columns. |
+| **Adaptive** | Up to four sizes per surface; Auto/1/2/3 columns, wheel and keyboard scrolling, and a maximum taskbar width with "+N equipos". |
 
 ## Screenshots
 
@@ -96,7 +97,7 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 
 <img src="docs/capturas/04-ficha-grande.png" alt="Detail card" width="680">
 
-**Menu** (right-click on the icon, the strip or the card): refresh now, pinned card, summary strip, size, start with Windows and exit.
+**Menu** (right-click on the icon, the strip or the card): refresh now, pinned card, taskbar summary, floating strip, preferences, start with Windows and exit.
 
 <img src="docs/capturas/07-menu.png" alt="Menu" width="370">
 
@@ -116,6 +117,14 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 **Muy grande** (extra large): if it does not fit vertically, machines are split into columns (here on a 3440×1392 screen).
 
 <img src="docs/capturas/05-ficha-muy-grande-2-columnas.png" alt="Extra-large card in two columns">
+
+**Floating strip · Classic table (v1)**
+
+<img src="docs/capturas/08-tira-tabla-clasica.png" alt="Floating strip, classic table" width="560">
+
+**Avisos tab**: one row per active cause (click to open the machine) and a collapsible Info section.
+
+<img src="docs/capturas/09-avisos.png" alt="Avisos tab" width="560">
 
 </details>
 
@@ -164,7 +173,7 @@ flowchart LR
 ## Requirements
 
 **Main machine** (where the monitor is shown):
-- Windows 10 or 11 with WSL2 and a distribution named `Ubuntu`, with `jq` installed.
+- Windows 10 or 11 with WSL2 and a distribution (`Ubuntu` by default; change it in Preferences › Avisos) with `jq` installed.
 - Claude Code or Codex installed in that Ubuntu.
 - Optional: Tailscale for Windows.
 - To build: the .NET 8 SDK inside WSL. Running it does not need .NET.
@@ -172,7 +181,7 @@ flowchart LR
 **Other machines** (optional, to see their resources and quotas):
 - Windows OpenSSH Server, reachable with key authentication (no password) over Tailscale or the LAN.
 - An alias in `~/.ssh/config` on the main machine's Ubuntu.
-- For quotas: WSL with `Ubuntu` and `jq`, and Claude Code or Codex in that Ubuntu.
+- For quotas: WSL (`Ubuntu` by default, or the `distro` field) with `jq`, and Claude Code or Codex in it.
 - For the GPU: `nvidia-smi` (other GPUs fall back to the slower Windows counters).
 
 Machines without SSH (a phone, for instance) only make sense with Tailscale: they show their status in the tailnet.
@@ -223,8 +232,23 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 | `nombre` | Name shown in the monitor. |
 | `tailscale` | The machine's Tailscale `HostName` or the first label of its DNS name (`tailscale status`). Ignored without Tailscale. |
 | `ssh` | `"local"` for the main machine, an alias from `~/.ssh/config` for the others, or `null` if there is no access. |
+| `distro` | Optional. WSL distribution on that machine where `cuota.sh` runs (default `Ubuntu`). |
 
-App preferences (size, pinned card, strip position) are saved automatically in `%LOCALAPPDATA%\PanelEquipos\ajustes.json`.
+**Without Tailscale** (LAN only) the collector still probes over SSH: a machine counts as online if it answers. With Tailscale, a machine reported offline is not probed and its last known data is shown.
+
+Preferences are changed in **Preferencias…** (tray menu) and saved atomically to `%LOCALAPPDATA%\PanelEquipos\ajustes.json` (schema v2; a v1 file is migrated automatically and a damaged one is moved aside as `ajustes.json.corrupto`).
+
+**Default alert rules** (all configurable):
+
+| Cause | Attention | Critical |
+|---|---|---|
+| Fresh quota | ≥ 85 % | ≥ 95 % |
+| Quota older than 1 h with reset pending | ≥ 85 % ("puede seguir alta · hace X min"); below that, Info | — |
+| RAM / VRAM | ≥ 85 % | ≥ 95 % |
+| CPU, GPU, disk I/O | ≥ 85 % over 2 consecutive reads | — |
+| GPU temperature | ≥ 80 °C | ≥ 87 °C |
+| Disk | < 20 % free | < 10 % free or < 15 GB |
+| Machine offline, Ubuntu stopped, stale data | Info (optionally Attention) | — |
 
 ## Usage
 
@@ -233,14 +257,17 @@ App preferences (size, pinned card, strip position) are saved automatically in `
 | Hover over the icon or the strip | Opens the detail card. |
 | Click the icon or the strip | Pins the card; close it with ✕. |
 | Drag the strip or the pinned card | Moves it; the position is remembered. |
-| Right-click | Menu: refresh now, pinned card, summary strip, size, start with Windows and exit. |
+| Right-click | Menu: Actualizar ahora · Ficha fija en pantalla · Resumen en la barra de Windows · Tira flotante movible · Preferencias… · Iniciar con Windows · Salir. |
+| Esc (pinned card) | Closes the card. Wheel, arrows, Page Up/Down, Home and End scroll it. |
 
 **Reading the figures**
 
 - Percentages always show what has been **used**. Colours: green < 50 %, yellow 50–69 %, orange 70–84 % and red ≥ 85 %.
 - A dimmed `~90 %` is more than 1 h old, because that machine has not used Claude since.
 - `×2` means two open sessions: white if any is working, grey if all are waiting. `+3` means three subagents working right now.
-- System: `OK`, or the worst resource above 70 % (for example `RAM 90 %`).
+- System: `OK`, or the most severe resource alert (for example `RAM 90 %`).
+- `⚠ hace X min` in the header, taskbar and strip: the monitor's data has not been refreshed for more than 4 min.
+- `↺`: that quota window has already reset since the last read.
 - Offline machines are hidden from the strip; the card lists them as "Desconectado · visto hace X" (offline · last seen X ago) with Tailscale, or "No responde" without it.
 
 ## Where each figure comes from
@@ -273,25 +300,29 @@ agent-fleet-monitor/
 ├── docs/
 │   ├── icon.png                 application icon
 │   └── capturas/                README screenshots (anonymised)
+├── tests/test_sondas.py         probe tests with simulated ssh/powershell/tailscale
 └── app/                         PanelEquipos.exe (.NET 8, WinForms)
     ├── agent-fleet-monitor.ico  embedded Windows application icon
     ├── Program.cs               single instance and capture modes
-    ├── Bandeja.cs               tray icon, menu, 60 s refresh, alerts and autostart
-    ├── Flotante.cs              base window: borderless, scaling, z-order next to the taskbar
-    ├── Resumen.cs               summary strip
-    ├── Ficha.cs                 detail card (1–3 columns)
-    ├── Analisis.cs              rules: governing quota, stale data, shared accounts and problems
-    ├── Formato.cs               colours, thresholds and wording
-    ├── Modelo.cs                classes for the collector's JSON
-    ├── Ajustes.cs               user preferences
-    └── Capturas.cs              generates the anonymised docs/capturas
+    ├── Formato.cs               UI colours, fonts and wording
+    ├── Capturas.cs              generates the anonymised docs/capturas
+    ├── PanelEquipos.Core/       Windows-free net8.0: model, clock, thresholds, analysis, alerts, preferences
+    ├── PanelEquipos.Core.Tests/ xUnit tests for the core
+    ├── Render/                  canvas, taskbar/strip styles (Capsules, Classic table, Compact table, Minimal) and card renderer
+    ├── Ventanas/                base window, Resumen (taskbar and strip), Ficha and PreferenciasForm
+    └── Bandeja/                 orchestrator, menu, collector client, icon and notifications
 ```
 
 ## Development
 
 ```bash
 # Build (from WSL; produces a single self-contained win-x64 .exe)
-cd app && ~/.dotnet/dotnet publish -c Release -o out
+~/.dotnet/dotnet publish app/PanelEquipos.csproj -c Release -o app/out
+
+# Tests
+bash -n cuota.sh recolector.sh obsidian.sh && python3 -m py_compile consulta.py
+python3 -m unittest discover -s tests -v
+~/.dotnet/dotnet test app/PanelEquipos.Core.Tests
 
 # Review the layout without touching the running app
 bash recolector.sh > estado.json
@@ -325,6 +356,7 @@ git diff --cached | grep -n -E 'gh[pousr]_|github_pat_|sk-|eyJ[A-Za-z0-9_-]{15,}
 | The Claude quota goes stale | That machine has not used Claude for over 1 h, or it lacks the status line. |
 | The GPU is slow or missing | Without `nvidia-smi`, the Windows counters are used and take about 10 s. |
 | A second copy will not start | By design: only one instance can run. |
+| Your distribution is not called `Ubuntu` | Set it in Preferences › Avisos (main machine) and in the `distro` field of `equipos.json` (other machines). |
 
 ## License
 

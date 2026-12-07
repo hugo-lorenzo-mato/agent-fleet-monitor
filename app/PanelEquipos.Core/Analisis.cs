@@ -1,0 +1,111 @@
+namespace PanelEquipos;
+
+/// Una ventana de cuota ya interpretada: porcentaje, si el dato es antiguo y si
+/// su reinicio previsto ya se cumplio (pendiente de lectura nueva).
+public readonly record struct CuotaDom(
+    double Pct, bool Viejo, bool EsCinco, long? At, long? Reset, bool Reiniciada, string Etiqueta);
+
+/// Reglas comunes a la barra, la tira, la ficha, el icono, los avisos y el
+/// terminal (consulta.py replica estas mismas reglas):
+///   - un dato es antiguo si tiene mas de 1 h, venga de donde venga;
+///   - un reinicio previsto ya cumplido no es antiguo pero tampoco vigente;
+///   - la cuota que manda es la mayor entre 5 h, semanal y limites por modelo
+///     (en empate, la de 5 h, que bloquea antes).
+public static class Analisis
+{
+    public const long Hora = 3600;
+
+    public static bool ReinicioCumplido(Ventana? v, long ahora) =>
+        v is not null && (v.ReinicioCumplido || v.Reiniciado || (v.Reset is long r && r <= ahora));
+
+    public static bool Viejo(Ventana? v, long ahora, long limite = Hora) =>
+        v is not null && !ReinicioCumplido(v, ahora) && v.At is long a && ahora - a > limite;
+
+    public static CuotaDom? Dom(Ventana? v, bool esCinco, string etiqueta, long ahora, long limite = Hora)
+    {
+        if (v?.Pct is not double p) return null;
+        bool rein = ReinicioCumplido(v, ahora);
+        return new CuotaDom(p, Viejo(v, ahora, limite), esCinco, v.At, v.Reset, rein, etiqueta);
+    }
+
+    /// Todas las ventanas de Claude con dato (5 h, semanal y modelos con uso o recientes).
+    public static List<CuotaDom> VentanasClaude(CuentaClaude? c, long ahora, bool incluirCinco = true, long limite = Hora)
+    {
+        var l = new List<CuotaDom>();
+        if (c is null) return l;
+        if (incluirCinco && Dom(c.Cinco, true, "5h", ahora, limite) is { } c5) l.Add(c5);
+        if (Dom(c.Semanal, false, "7d", ahora, limite) is { } sm) l.Add(sm);
+        foreach (var m in c.Modelos ?? new())
+        {
+            if (m is null) continue;
+            if (Dom(m.ComoVentana(), false, string.IsNullOrWhiteSpace(m.Nombre) ? "modelo" : m.Nombre, ahora, limite) is { } d
+                && (d.Pct > 0 || !d.Viejo))
+                l.Add(d);
+        }
+        return l;
+    }
+
+    public static List<CuotaDom> VentanasCodex(CuentaCodex? x, long ahora, bool incluirCinco = true, long limite = Hora)
+    {
+        var l = new List<CuotaDom>();
+        if (x is null) return l;
+        if (incluirCinco && Dom(x.Cinco, true, "5h", ahora, limite) is { } c5) l.Add(c5);
+        if (Dom(x.Semanal, false, "7d", ahora, limite) is { } sm) l.Add(sm);
+        return l;
+    }
+
+    /// La que manda entre varias: la mayor de las vigentes; si todas se
+    /// reiniciaron, una reiniciada (se muestra «↺», pendiente de lectura).
+    public static CuotaDom? Peor(IEnumerable<CuotaDom> ventanas)
+    {
+        var l = ventanas.ToList();
+        if (l.Count == 0) return null;
+        var vivas = l.Where(z => !z.Reiniciada).ToList();
+        if (vivas.Count == 0) return l[0];
+        return vivas.OrderByDescending(z => z.Pct).ThenByDescending(z => z.EsCinco ? 1 : 0).First();
+    }
+
+    public static CuotaDom? PeorClaude(CuentaClaude? c, long ahora, bool incluirCinco = true) =>
+        Peor(VentanasClaude(c, ahora, incluirCinco));
+
+    public static CuotaDom? PeorCodex(CuentaCodex? x, long ahora, bool incluirCinco = true) =>
+        Peor(VentanasCodex(x, ahora, incluirCinco));
+
+    /// Antiguedad del estado entero (desde que lo genero el recolector).
+    public static long EdadDatos(Estado? e, long ahora) => e is null || e.Generado <= 0 ? 0 : Math.Max(0, ahora - e.Generado);
+
+    /// Sesiones confiables: si Ubuntu esta apagado, la lectura no es fresca o el
+    /// estado entero es viejo, no se muestran contadores como si siguieran vivos.
+    public static Sesiones? SesionesVivas(Equipo q, Estado? e, long ahora, long maxEdad = 240) =>
+        q.UbuntuActivo == false || q.LecturaActual != true || EdadDatos(e, ahora) > maxEdad ? null : q.Sesiones;
+
+    /// Otros equipos con la misma cuenta del mismo servicio (gastan la misma cuota).
+    public static List<string> Comparten(Estado? e, Equipo propio, bool claude)
+    {
+        string? correo = claude ? propio.Claude?.Email : propio.Codex?.Email;
+        if (e is null || string.IsNullOrEmpty(correo)) return new();
+        return e.Equipos
+            .Where(q => q != propio && string.Equals(claude ? q.Claude?.Email : q.Codex?.Email, correo, StringComparison.OrdinalIgnoreCase))
+            .Select(q => q.Nombre).ToList();
+    }
+
+    /// Nodo de salida mayoritario entre equipos con recursos (ignora null al agrupar).
+    public static (string salida, int cuantos, int total)? SalidaMayoritaria(Estado? e)
+    {
+        var conRec = (e?.Equipos ?? new()).Where(q => q.Recursos != null).ToList();
+        if (conRec.Count == 0) return null;
+        var top = conRec.Where(q => !string.IsNullOrEmpty(q.Recursos!.Salida))
+            .GroupBy(q => q.Recursos!.Salida!)
+            .OrderByDescending(g => g.Count())
+            .FirstOrDefault();
+        return top != null && top.Count() >= 2 ? (top.Key, top.Count(), conRec.Count) : null;
+    }
+
+    /// Conectado segun Tailscale; sin Tailscale, el equipo local o cualquiera que
+    /// haya respondido en ESTA lectura (las cuentas en cache no cuentan).
+    public static bool EnLinea(Equipo q) =>
+        q.Tailscale?.Online == true || q.Tailscale?.Propio == true || q.Acceso == "local"
+        || q.Recursos != null || q.LecturaActual == true;
+
+    public static bool EsEquipoConAgentes(Equipo q) => q.TieneAgentes || q.SshFallando;
+}

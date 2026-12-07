@@ -71,12 +71,13 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 |---|---|
 | **Cuotas por equipo** | Ventana de 5 h, semanal y límites por modelo de Claude; semanal de Codex. Las cuentas compartidas entre equipos se fusionan y se indica «también en X». |
 | **Sesiones y subagentes** | `×N` sesiones abiertas (en blanco si alguna trabaja) y `+N` subagentes trabajando. Un subagente en espera no cuenta. |
-| **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco, E/S y red; avisa a partir del 70 %. |
+| **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, disco con < 20 % libre. |
 | **Tailscale (opcional)** | Conectado o no, conexión directa o por relé, nodo de salida y última vez visto. |
-| **Siempre a mano** | Icono con la cuota fresca más alta, cápsulas por equipo integradas dentro de la barra de Windows 11 (48 px, tema claro/oscuro, se oculta en pantalla completa) y ficha con pestañas que abre en **Con agentes** por defecto. |
-| **Avisos** | Notificación cuando una cuota llega al 85 %. |
+| **Siempre a mano** | Icono con la cuota fresca más alta, resumen integrado dentro de la barra de Windows 11 (Cápsulas, Tabla compacta o Mínimo; escala con el DPI y se oculta en pantalla completa), tira flotante movible (Tabla clásica v1 o Cápsulas) y ficha con pestañas que abre en **Con agentes** por defecto. |
+| **Avisos** | Una sola fuente de verdad para la barra, la tira, la ficha (pestaña **Avisos** con «N avisos · M equipos», una fila por causa) el icono y los globos. Severidades Info · Atención · Crítico; los umbrales se configuran. |
+| **Preferencias…** | Ventana nativa con pestañas Barra · Tira flotante · Ficha · Contenido · Avisos y vista previa en vivo con los mismos renderizadores de la aplicación. |
 | **Discreto** | No roba el foco, no aparece en Alt+Tab y nunca tapa los menús del sistema. |
-| **Se adapta** | Tres tamaños; si la ficha no cabe en la pantalla, reparte los equipos en columnas. |
+| **Se adapta** | Hasta cuatro tamaños por superficie; columnas Auto/1/2/3, desplazamiento con la rueda o el teclado y ancho máximo de la barra con «+N equipos». |
 
 ## Capturas
 
@@ -114,6 +115,14 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 **Muy grande**: si no cabe de alto, reparte los equipos en columnas (aquí, en una pantalla de 3440×1392).
 
 <img src="docs/capturas/05-ficha-muy-grande-2-columnas.png" alt="Ficha Muy grande en dos columnas">
+
+**Tira flotante · Tabla clásica (v1)**
+
+<img src="docs/capturas/08-tira-tabla-clasica.png" alt="Tira flotante en Tabla clásica" width="560">
+
+**Pestaña Avisos**: una fila por causa activa (clic para abrir el equipo) y la sección Info plegable.
+
+<img src="docs/capturas/09-avisos.png" alt="Pestaña Avisos" width="560">
 
 </details>
 
@@ -162,7 +171,7 @@ flowchart LR
 ## Requisitos
 
 **Equipo principal** (donde se ve el panel):
-- Windows 10 u 11 con WSL2 y una distribución llamada `Ubuntu`, con `jq` instalado.
+- Windows 10 u 11 con WSL2 y una distribución (por defecto `Ubuntu`; se cambia en Preferencias › Avisos) con `jq` instalado.
 - Claude Code o Codex instalados en ese Ubuntu.
 - Opcional: Tailscale para Windows.
 - Para compilar: el SDK de .NET 8 dentro de WSL. Para ejecutar no hace falta .NET.
@@ -170,7 +179,7 @@ flowchart LR
 **Otros equipos** (opcional, para ver sus recursos y cuotas):
 - Servidor OpenSSH de Windows, accesible con clave (sin contraseña) por Tailscale o por la red local.
 - Un alias en `~/.ssh/config` del Ubuntu del equipo principal.
-- Para las cuotas: WSL con `Ubuntu` y `jq`, y Claude Code o Codex en ese Ubuntu.
+- Para las cuotas: WSL (por defecto `Ubuntu`, o la distro del campo `distro`) con `jq`, y Claude Code o Codex en ella.
 - Para la GPU: `nvidia-smi` (con otras GPU se usan los contadores de Windows, más lentos).
 
 Los equipos sin SSH (un móvil, por ejemplo) solo tienen sentido con Tailscale: muestran su estado en el tailnet.
@@ -221,8 +230,23 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 | `nombre` | Nombre visible en el panel. |
 | `tailscale` | `HostName` del equipo en Tailscale o primera parte de su nombre DNS (`tailscale status`). Sin Tailscale se ignora. |
 | `ssh` | `"local"` para el equipo principal, un alias de `~/.ssh/config` para los demás o `null` si no hay acceso. |
+| `distro` | Opcional. Distribución de WSL de ese equipo donde corre `cuota.sh` (por defecto `Ubuntu`). |
 
-Las preferencias de la aplicación (tamaño, ficha fija, posición de la tira) se guardan solas en `%LOCALAPPDATA%\PanelEquipos\ajustes.json`.
+**Sin Tailscale** (solo red local) el recolector sondea igualmente por SSH: un equipo cuenta como conectado si responde. Con Tailscale, uno que figura desconectado no se sondea y se muestran sus últimos datos.
+
+Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se guardan de forma atómica en `%LOCALAPPDATA%\PanelEquipos\ajustes.json` (esquema v2; un fichero v1 se migra solo y uno dañado se aparta como `ajustes.json.corrupto`).
+
+**Reglas de avisos por defecto** (todas configurables):
+
+| Causa | Atención | Crítico |
+|---|---|---|
+| Cuota fresca | ≥ 85 % | ≥ 95 % |
+| Cuota de hace > 1 h con reinicio pendiente | ≥ 85 % («puede seguir alta · hace X min»); por debajo, Info | — |
+| RAM / VRAM | ≥ 85 % | ≥ 95 % |
+| CPU, GPU, E/S de disco | ≥ 85 % en 2 lecturas seguidas | — |
+| Temperatura de GPU | ≥ 80 °C | ≥ 87 °C |
+| Disco | < 20 % libre | < 10 % libre o < 15 GB |
+| Equipo desconectado, Ubuntu apagado, datos viejos | Info (opcionalmente Atención) | — |
 
 ## Uso
 
@@ -231,14 +255,17 @@ Las preferencias de la aplicación (tamaño, ficha fija, posición de la tira) s
 | Pasar el ratón por el icono o la tira | Abre la ficha de detalle. |
 | Clic en el icono o la tira | Deja la ficha fija; se cierra con la ✕. |
 | Arrastrar la tira o la ficha fija | La mueve; la posición se recuerda. |
-| Clic derecho | Menú: actualizar ahora, ficha fija, resumen junto a la barra, tamaño, iniciar con Windows y salir. |
+| Clic derecho | Menú: Actualizar ahora · Ficha fija en pantalla · Resumen en la barra de Windows · Tira flotante movible · Preferencias… · Iniciar con Windows · Salir. |
+| Esc (ficha fija) | Cierra la ficha. La rueda, las flechas, RePág/AvPág, Inicio y Fin la desplazan. |
 
 **Cómo se leen las cifras**
 
 - Los porcentajes son siempre lo **consumido**. Colores: verde < 50 %, amarillo 50–69 %, naranja 70–84 % y rojo ≥ 85 %.
 - `~90 %` atenuado: dato de hace más de 1 h, porque ese equipo no ha usado Claude desde entonces.
 - `×2` son dos sesiones abiertas: en blanco si alguna está trabajando, en gris si todas esperan. `+3` son tres subagentes trabajando ahora.
-- Sistema: `OK`, o el peor recurso por encima del 70 % (por ejemplo, `RAM 90 %`).
+- Sistema: `OK`, o el aviso de recursos más grave (por ejemplo, `RAM 90 %`).
+- `⚠ hace X min` en la cabecera, la barra y la tira: los datos del monitor llevan más de 4 min sin actualizarse.
+- `↺`: la ventana de esa cuota ya se ha reiniciado desde la última lectura.
 - Los equipos desconectados no salen en la tira; en la ficha aparecen como «Desconectado · visto hace X» (con Tailscale) o «No responde» (sin él).
 
 ## De dónde sale cada dato
@@ -271,25 +298,29 @@ agent-fleet-monitor/
 ├── docs/
 │   ├── icon.png                 icono de la aplicación
 │   └── capturas/                imágenes del README (anonimizadas)
+├── tests/test_sondas.py         pruebas de las sondas con ssh/powershell/tailscale simulados
 └── app/                         PanelEquipos.exe (.NET 8, WinForms)
     ├── agent-fleet-monitor.ico  icono embebido de la aplicación Windows
     ├── Program.cs               instancia única y modos de captura
-    ├── Bandeja.cs               icono, menú, lectura cada 60 s, avisos e inicio con Windows
-    ├── Flotante.cs              base de las ventanas: sin marco, escalado y prioridad frente a la barra
-    ├── Resumen.cs               tira de resumen
-    ├── Ficha.cs                 ficha de detalle (1–3 columnas)
-    ├── Analisis.cs              reglas: cuota que manda, datos viejos, cuentas compartidas y problemas
-    ├── Formato.cs               colores, umbrales y textos
-    ├── Modelo.cs                clases del JSON del recolector
-    ├── Ajustes.cs               preferencias del usuario
-    └── Capturas.cs              genera docs/capturas anonimizadas
+    ├── Formato.cs               colores, fuentes y textos de la interfaz
+    ├── Capturas.cs              genera docs/capturas anonimizadas
+    ├── PanelEquipos.Core/       net8.0 sin Windows: Modelo, Reloj, Umbrales, Analisis, Avisos, Preferencias
+    ├── PanelEquipos.Core.Tests/ pruebas xUnit del núcleo
+    ├── Render/                  Lienzo, estilos de barra/tira (Cápsulas, Tabla clásica, Tabla compacta, Mínimo) y FichaRender
+    ├── Ventanas/                Flotante (base), Resumen (barra y tira), Ficha y PreferenciasForm
+    └── Bandeja/                 orquestador, menú, cliente del recolector, icono y globos
 ```
 
 ## Desarrollo
 
 ```bash
 # Compilar (desde WSL; genera un único .exe autocontenido win-x64)
-cd app && ~/.dotnet/dotnet publish -c Release -o out
+~/.dotnet/dotnet publish app/PanelEquipos.csproj -c Release -o app/out
+
+# Pruebas
+bash -n cuota.sh recolector.sh obsidian.sh && python3 -m py_compile consulta.py
+python3 -m unittest discover -s tests -v
+~/.dotnet/dotnet test app/PanelEquipos.Core.Tests
 
 # Revisar el diseño sin tocar la aplicación en marcha
 bash recolector.sh > estado.json
@@ -323,6 +354,7 @@ git diff --cached | grep -n -E 'gh[pousr]_|github_pat_|sk-|eyJ[A-Za-z0-9_-]{15,}
 | La cuota de Claude se queda vieja | Ese equipo no ha usado Claude desde hace más de 1 h, o no tiene instalada la status line. |
 | La GPU tarda o no aparece | Sin `nvidia-smi` se usan los contadores de Windows, que tardan ~10 s. |
 | No arranca una segunda copia | Es intencionado: solo puede haber una instancia. |
+| La distro no se llama `Ubuntu` | Cámbiala en Preferencias › Avisos (equipo principal) y en el campo `distro` de `equipos.json` (otros equipos). |
 
 ## Licencia
 

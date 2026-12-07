@@ -13,10 +13,23 @@ mkdir -p "$DST/app" "$SRC/statusline"
 cp "$HOME/.claude/statusline-command.sh" "$SRC/statusline/statusline-command.sh"
 cp "$SRC/statusline/statusline-command.sh" "$DST/statusline-command.sh"
 for f in recolector.sh cuota.sh recursos.ps1 consulta.py equipos.json equipos.example.json obsidian.sh README.md README.es.md LICENSE; do [ -e "$SRC/$f" ] && cp "$SRC/$f" "$DST/$f"; done
-for f in "$SRC"/app/*.cs "$SRC"/app/*.csproj "$SRC"/app/*.ico; do [ -e "$f" ] && cp "$f" "$DST/app/"; done
+# app/ completo (PanelEquipos.Core, PanelEquipos.Core.Tests, Render, Ventanas,
+# Bandeja...) salvo artefactos de compilacion; y las pruebas de las sondas.
+# Se sincroniza borrando antes el destino para no dejar ficheros huerfanos.
+copiar_arbol() {
+  local origen="$1" destino="$2"
+  rm -rf "$destino"
+  mkdir -p "$destino"
+  ( cd "$origen" && find . -type d \( -name bin -o -name obj -o -name out -o -name __pycache__ -o -name TestResults \) -prune -o \
+      -type f \( -name '*.cs' -o -name '*.csproj' -o -name '*.ico' -o -name '*.py' -o -name '*.json' \) -print0 ) |
+    while IFS= read -r -d '' f; do
+      mkdir -p "$destino/$(dirname "$f")"
+      cp "$origen/$f" "$destino/$f"
+    done
+}
+copiar_arbol "$SRC/app" "$DST/app"
+[ -d "$SRC/tests" ] && copiar_arbol "$SRC/tests" "$DST/tests"
 mkdir -p "$DST/capturas" && cp "$SRC"/docs/capturas/*.png "$DST/capturas/"
 [ -e "$SRC/docs/icon.png" ] && cp "$SRC/docs/icon.png" "$DST/icon.png"
-# Quitar del destino lo que ya no existe en origen
-for f in "$DST"/app/*; do [ -e "$SRC/app/$(basename "$f")" ] || rm -f "$f"; done
 ( cd "$DST" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
 echo "Copiado a $DST ($(find "$DST" -type f | wc -l) ficheros)"

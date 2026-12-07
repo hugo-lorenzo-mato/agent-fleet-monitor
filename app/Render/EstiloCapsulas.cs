@@ -1,0 +1,334 @@
+namespace PanelEquipos;
+
+/// Cápsulas por equipo (barra de Windows y tira flotante). Disposiciones:
+/// 1 fila grande, 2 filas o compacta; en Automático se elige la mayor que cabe.
+/// Si ni la compacta cabe en el ancho maximo, se recorta con «+N equipos» para
+/// no pisar nunca los iconos centrados de la barra.
+internal sealed class EstiloCapsulas : IEstiloResumen
+{
+    sealed class M
+    {
+        public required Paleta P;
+        public required DisposicionBarra Disp;
+        public required Font Nom, Lbl, Val, Tag;
+        public int Alto, CapH, CapY, Gap, PadX, PadM, Radio;
+        public bool Una => Disp == DisposicionBarra.UnaFila;
+        public bool Comp => Disp == DisposicionBarra.Compacta;
+    }
+
+    static M Medidas(Lienzo l, ContextoResumen c, Paleta p, DisposicionBarra d)
+    {
+        bool una = d == DisposicionBarra.UnaFila;
+        var m = new M
+        {
+            P = p, Disp = d,
+            Nom = l.F(una ? "b1nom" : "b2nom"), Lbl = l.F(una ? "b1lbl" : "b2lbl"),
+            Val = l.F(una ? "b1val" : "b2val"), Tag = l.F(una ? "b1tag" : "b2tag"),
+        };
+        if (c.EnBarra)
+        {
+            m.Alto = c.Alto > 0 ? c.Alto : l.S(46);
+            m.CapH = una ? Math.Min(m.Alto - l.S(4), l.S(38)) : Math.Min(m.Alto - l.S(2), l.S(43));
+            // Dos lineas de texto siempre caben, aunque la barra sea baja.
+            if (!una) m.CapH = Math.Max(m.CapH, Math.Min(m.Alto, m.Nom.Height + m.Val.Height + l.S(4)));
+            (m.Gap, m.PadX, m.PadM) = (l.S(6), l.S(una ? 10 : 9), l.S(4));
+        }
+        else
+        {
+            m.Alto = una ? l.S(40) : Math.Max(l.S(48), m.Nom.Height + m.Val.Height + l.S(14));
+            m.CapH = m.Alto - l.S(8);
+            (m.Gap, m.PadX, m.PadM) = (l.S(8), l.S(11), l.S(6));
+        }
+        m.CapY = (m.Alto - m.CapH) / 2;
+        m.Radio = l.S(7);
+        return m;
+    }
+
+    public Size Componer(Lienzo l, ContextoResumen c)
+    {
+        var p = Paleta.Para(c.EnBarra, c.Clara);
+        var items = SeleccionResumen.Equipos(c);
+        int max = c.AnchoMaximo > 0 ? c.AnchoMaximo : int.MaxValue;
+        var orden = c.Disposicion == DisposicionBarra.Auto
+            ? new[] { DisposicionBarra.UnaFila, DisposicionBarra.DosFilas, DisposicionBarra.Compacta }
+            : new[] { c.Disposicion };
+
+        var med = l.Medidor();
+        (DisposicionBarra d, int visibles) plan = (orden[^1], items.Count);
+        foreach (var d in orden)
+        {
+            int v = CuantosCaben(med, c, Medidas(med, c, p, d), items, max);
+            plan = (d, v);
+            if (v == items.Count) break;
+        }
+        var m = Medidas(l, c, p, plan.d);
+        int ancho = Pintar(l, c, m, items, plan.visibles);
+        return new Size(ancho, m.Alto);
+    }
+
+    int CuantosCaben(Lienzo med, ContextoResumen c, M m, List<InfoEquipo> items, int max)
+    {
+        int x = Chips(med, c, m, m.PadM);
+        var anchos = items.Select(it => Capsula(med, c, m, it, 0)).ToList();
+        for (int k = items.Count; k >= 0; k--)
+        {
+            int total = x + anchos.Take(k).Sum(w => w + m.Gap);
+            if (k < items.Count) total += Mas(med, m, items.Count - k, 0) + m.Gap;
+            total = total - m.Gap + m.PadM;
+            if (total <= max) return k;
+        }
+        return 0;
+    }
+
+    int Pintar(Lienzo l, ContextoResumen c, M m, List<InfoEquipo> items, int visibles)
+    {
+        var p = m.P;
+        l.FondoTexto = p.Fondo;
+        if (items.Count == 0)
+        {
+            int xc = Chips(l, c, m, m.PadM);
+            string msg = c.Datos is null ? (c.Error != null ? "Sin datos" : "Leyendo…") : "Sin equipos con agentes";
+            Color col = c.Datos is null && c.Error != null ? p.Sev(Severidad.Critico) : p.Tenue;
+            l.Texto(msg, m.Lbl, col, xc + m.PadX, (m.Alto - m.Lbl.Height) / 2);
+            return xc + m.PadX + l.Ancho(msg, m.Lbl) + m.PadX + m.PadM;
+        }
+
+        int x = Chips(l, c, m, m.PadM);
+        for (int i = 0; i < visibles; i++)
+            x += Capsula(l, c, m, items[i], x) + m.Gap;
+        if (visibles < items.Count)
+            x += Mas(l, m, items.Count - visibles, x) + m.Gap;
+        return x - m.Gap + m.PadM;
+    }
+
+    /// Chips globales a la izquierda: antigüedad («⚠ hace 12 min») y avisos.
+    static int Chips(Lienzo l, ContextoResumen c, M m, int x)
+    {
+        var p = m.P;
+        if (SeleccionResumen.MarcaAntiguedad(c) is string viejo)
+            x += Chip(l, m, viejo, p.Ambar, x) + m.Gap;
+        int n = c.Avisos.Cuenta;
+        if (n > 0)
+        {
+            string t = m.Comp ? $"{n}" : PanelEquipos.Texto.Plural(n, "aviso", "avisos");
+            x += Chip(l, m, t, p.Sev(c.Avisos.Maxima), x, punto: true) + m.Gap;
+        }
+        return x;
+    }
+
+    static int Chip(Lienzo l, M m, string t, Color ac, int x, bool punto = false)
+    {
+        var p = m.P;
+        int d = l.S(7), sep = punto ? d + l.S(4) : 0;
+        int w = m.PadX + sep + l.Ancho(t, m.Tag) + m.PadX;
+        Color bg = Formato.Atenuar(ac, p.Fondo, p.Clara ? 0.16 : 0.20);
+        Color bd = Formato.Atenuar(ac, p.Fondo, 0.55);
+        if (l.Pinta)
+        {
+            l.RedondeadoConBorde(bg, bd, new Rectangle(x, m.CapY, w, m.CapH), m.Radio);
+            l.Redondeado(ac, new Rectangle(x, m.CapY + l.S(3), l.S(3), m.CapH - l.S(6)), l.S(2));
+            l.FondoTexto = bg;
+            if (punto) l.Punto(ac, x + m.PadX, m.CapY + (m.CapH - d) / 2, d);
+            l.Texto(t, m.Tag, ac, x + m.PadX + sep, m.CapY + (m.CapH - m.Tag.Height) / 2);
+            l.FondoTexto = p.Fondo;
+        }
+        return w;
+    }
+
+    static int Mas(Lienzo l, M m, int n, int x)
+    {
+        var p = m.P;
+        string t = n == 1 ? "+1 equipo" : $"+{n} equipos";
+        int w = m.PadX + l.Ancho(t, m.Tag) + m.PadX;
+        if (l.Pinta)
+        {
+            l.RedondeadoConBorde(p.CapBg, p.CapBd, new Rectangle(x, m.CapY, w, m.CapH), m.Radio);
+            l.FondoTexto = p.CapBg;
+            l.Texto(t, m.Tag, p.Tenue, x + m.PadX, m.CapY + (m.CapH - m.Tag.Height) / 2);
+            l.FondoTexto = p.Fondo;
+        }
+        return w;
+    }
+
+    static void Marco(Lienzo l, M m, Color bg, Color bd, Color? acento, int x, int w)
+    {
+        if (!l.Pinta) return;
+        l.RedondeadoConBorde(bg, bd, new Rectangle(x, m.CapY, w, m.CapH), m.Radio);
+        if (acento is { } ac) l.Redondeado(ac, new Rectangle(x, m.CapY + l.S(3), l.S(3), m.CapH - l.S(6)), l.S(2));
+    }
+
+    /// Insignia redondeada dentro de la cápsula; devuelve su ancho.
+    static int Insignia(Lienzo l, M m, string t, Color tinta, Color fondo, int x, int yCentro, Color bgCapsula)
+    {
+        int w = l.Ancho(t, m.Tag) + l.S(12), h = m.Tag.Height + l.S(4);
+        if (l.Pinta)
+        {
+            int y = yCentro - h / 2;
+            l.Redondeado(fondo, new Rectangle(x, y, w, h), l.S(5));
+            l.FondoTexto = fondo;
+            l.Texto(t, m.Tag, tinta, x + l.S(6), y + l.S(2));
+            l.FondoTexto = bgCapsula;
+        }
+        return w;
+    }
+
+    static int Capsula(Lienzo l, ContextoResumen c, M m, InfoEquipo it, int x)
+    {
+        var p = m.P;
+        bool prob = it.Sev >= Severidad.Atencion;
+        Color acento = prob ? p.Sev(it.Sev) : p.Sev(Severidad.Atencion);
+        Color bg = !it.Online ? Formato.Atenuar(Formato.Gris, p.Fondo, 0.14)
+                 : prob ? Formato.Atenuar(acento, p.Fondo, p.Clara ? 0.14 : 0.17) : p.CapBg;
+        Color bd = !it.Online ? Formato.Atenuar(Formato.Gris, p.Fondo, 0.35)
+                 : prob ? Formato.Atenuar(acento, p.Fondo, 0.52) : p.CapBd;
+        Color dot = !it.Online ? Formato.Gris : prob ? acento : p.Verde;
+        string nombre = Formato.Corto(it.Q.Nombre);
+        int dd = l.S(m.Una ? 7 : 6), dsep = l.S(m.Una ? 11 : 10), sep = l.S(8);
+        int capY = m.CapY, capH = m.CapH;
+        int yMid = capY + capH / 2;
+
+        // Caso 1: desconectado o SSH sin respuesta
+        if (!it.Online || it.SshFallo)
+        {
+            string est = it.SshFallo ? "Sin SSH" : "Desconectado";
+            Color estC = it.SshFallo ? p.Sev(Severidad.Atencion) : p.Tenue;
+            int w;
+            if (m.Una)
+            {
+                w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep + l.Ancho(est, m.Tag) + m.PadX;
+                Marco(l, m, bg, bd, prob ? acento : null, x, w);
+                l.FondoTexto = bg;
+                l.Punto(dot, x + m.PadX, yMid - dd / 2, dd);
+                l.Texto(nombre, m.Nom, it.Online ? p.Txt : p.Tenue, x + m.PadX + dsep, yMid - m.Nom.Height / 2);
+                l.Texto(est, m.Tag, estC, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep, yMid - m.Tag.Height / 2);
+            }
+            else
+            {
+                w = m.PadX + Math.Max(dsep + l.Ancho(nombre, m.Nom), l.Ancho(est, m.Tag)) + m.PadX;
+                Marco(l, m, bg, bd, prob ? acento : null, x, w);
+                l.FondoTexto = bg;
+                int y1 = capY + l.S(3), y2 = capY + capH - m.Tag.Height - l.S(3);
+                l.Punto(dot, x + m.PadX, y1 + (m.Nom.Height - dd) / 2, dd);
+                l.Texto(nombre, m.Nom, it.Online ? p.Txt : p.Tenue, x + m.PadX + dsep, y1);
+                l.Texto(est, m.Tag, estC, x + m.PadX, y2);
+            }
+            l.FondoTexto = p.Fondo;
+            return w;
+        }
+
+        // Caso 2: equipo sin agentes (aviso de recursos o resumen de recursos)
+        if (!it.EsAgente)
+        {
+            string det = it.Problema is string pr ? pr + (it.ProblemasExtra > 0 && !m.Comp ? $" +{it.ProblemasExtra}" : "")
+                       : it.RecursosTexto ?? "OK";
+            Color dc = prob ? acento : p.Tenue;
+            int w;
+            if (m.Una)
+            {
+                w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep + l.Ancho(det, m.Val) + m.PadX;
+                Marco(l, m, bg, bd, prob ? acento : null, x, w);
+                l.FondoTexto = bg;
+                l.Punto(dot, x + m.PadX, yMid - dd / 2, dd);
+                l.Texto(nombre, m.Nom, prob ? acento : p.Txt, x + m.PadX + dsep, yMid - m.Nom.Height / 2);
+                l.Texto(det, m.Val, dc, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep, yMid - m.Val.Height / 2);
+            }
+            else
+            {
+                w = m.PadX + Math.Max(dsep + l.Ancho(nombre, m.Nom), l.Ancho(det, m.Val)) + m.PadX;
+                Marco(l, m, bg, bd, prob ? acento : null, x, w);
+                l.FondoTexto = bg;
+                int y1 = capY + l.S(3), y2 = capY + capH - m.Val.Height - l.S(3);
+                l.Punto(dot, x + m.PadX, y1 + (m.Nom.Height - dd) / 2, dd);
+                l.Texto(nombre, m.Nom, prob ? acento : p.Txt, x + m.PadX + dsep, y1);
+                l.Texto(det, m.Val, dc, x + m.PadX, y2);
+            }
+            l.FondoTexto = p.Fondo;
+            return w;
+        }
+
+        // Caso 3: equipo con agentes conectado
+        var segs = new List<(string t, Font f, Color c)>();
+        void Add(string etiqueta, string corta, Color lc, CuotaDom? d)
+        {
+            if (d is not { } v) return;
+            string? cifra = Formato.Cifra(v, c.Contenido.DatosAntiguos);
+            if (cifra is null) return;
+            if (segs.Count > 0) segs.Add((m.Comp ? "  " : "  ", m.Lbl, Formato.Atenuar(p.Tenue, bg, 0.55)));
+            segs.Add(((m.Comp ? corta : etiqueta) + " ", m.Lbl, lc));
+            segs.Add((cifra, m.Val, Formato.ColorCifra(v, p.Clara, bg)));
+        }
+        Add("Claude", "Cl", p.Claude, it.Cl);
+        Add("Codex", "Cx", p.Codex, it.Cx);
+        if (segs.Count == 0) segs.Add(("—", m.Lbl, p.Tenue));
+
+        string? probTxt = it.Problema is string pt ? pt + (!m.Comp && it.ProblemasExtra > 0 ? $" +{it.ProblemasExtra}" : "") : it.RecursosTexto;
+        bool probEsAviso = it.Problema != null;
+        Color probFg = probEsAviso ? acento : p.Tenue;
+        Color probBg = probEsAviso ? Formato.Atenuar(acento, bg, p.Clara ? 0.18 : 0.24) : Formato.Atenuar(p.Txt, bg, 0.10);
+        string? actTxt = it.Activas > 0
+            ? (m.Comp ? $"{it.Activas}" : $"{it.Activas} trab.") + (it.Agentes > 0 ? $" +{it.Agentes}" : "")
+            : it.Agentes > 0 ? $"+{it.Agentes} sub." : null;
+        Color actBg = Formato.Atenuar(p.Txt, bg, 0.12);
+
+        if (m.Una)
+        {
+            // ● Nombre [RAM 91%]  Claude 45%  Codex 70%  [2 trab. +1]
+            int wProb = probTxt is null ? 0 : sep + l.Ancho(probTxt, m.Tag) + l.S(12);
+            int wQ = segs.Sum(z => l.Ancho(z.t, z.f));
+            int wAct = actTxt is null ? 0 : sep + l.Ancho(actTxt, m.Tag) + l.S(12);
+            int w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + wProb + l.S(10) + wQ + wAct + m.PadX;
+            Marco(l, m, bg, bd, prob ? acento : null, x, w);
+            l.FondoTexto = bg;
+            int xc = x + m.PadX;
+            l.Punto(dot, xc, yMid - dd / 2, dd);
+            xc += dsep;
+            l.Texto(nombre, m.Nom, p.Txt, xc, yMid - m.Nom.Height / 2);
+            xc += l.Ancho(nombre, m.Nom);
+            if (probTxt != null) xc += sep + Insignia(l, m, probTxt, probFg, probBg, xc + sep, yMid, bg);
+            xc += l.S(10);
+            foreach (var (t, f, col) in segs)
+            {
+                l.Texto(t, f, col, xc, yMid - f.Height / 2);
+                xc += l.Ancho(t, f);
+            }
+            if (actTxt != null) Insignia(l, m, actTxt, p.Txt, actBg, xc + sep, yMid, bg);
+            l.FondoTexto = p.Fondo;
+            return w;
+        }
+        else
+        {
+            // 2 filas o compacta: arriba nombre + insignia; abajo cuotas.
+            string? arriba = probTxt ?? actTxt;
+            bool arribaEsProb = probTxt != null;
+            if (arribaEsProb && actTxt != null && !m.Comp) segs.Add(($"  · {actTxt}", m.Tag, p.Txt));
+            int wBadge = arriba is null ? 0 : l.Ancho(arriba, m.Tag) + l.S(10);
+            int wTop = dsep + l.Ancho(nombre, m.Nom) + (wBadge > 0 ? sep + wBadge : 0);
+            int wBot = segs.Sum(z => l.Ancho(z.t, z.f));
+            int w = m.PadX + Math.Max(wTop, wBot) + m.PadX;
+            Marco(l, m, bg, bd, prob ? acento : null, x, w);
+            l.FondoTexto = bg;
+            int yTop = capY + l.S(2);
+            int yBot = capY + capH - Math.Max(m.Lbl.Height, m.Val.Height) - l.S(2);
+            l.Punto(dot, x + m.PadX, yTop + (m.Nom.Height - dd) / 2, dd);
+            l.Texto(nombre, m.Nom, p.Txt, x + m.PadX + dsep, yTop);
+            if (arriba != null && l.Pinta)
+            {
+                int bx = x + w - m.PadX - wBadge, bh = m.Tag.Height + l.S(2);
+                int by = yTop + (m.Nom.Height - bh) / 2;
+                var fondo = arribaEsProb ? probBg : actBg;
+                l.Redondeado(fondo, new Rectangle(bx, by, wBadge, bh), l.S(4));
+                l.FondoTexto = fondo;
+                l.Texto(arriba, m.Tag, arribaEsProb ? probFg : p.Txt, bx + l.S(5), by + l.S(1));
+                l.FondoTexto = bg;
+            }
+            int xb = x + m.PadX;
+            foreach (var (t, f, col) in segs)
+            {
+                l.Texto(t, f, col, xb, yBot + (m.Val.Height - f.Height) / 2);
+                xb += l.Ancho(t, f);
+            }
+            l.FondoTexto = p.Fondo;
+            return w;
+        }
+    }
+}

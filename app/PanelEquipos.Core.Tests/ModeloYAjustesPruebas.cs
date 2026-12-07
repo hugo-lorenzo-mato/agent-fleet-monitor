@@ -1,0 +1,166 @@
+using System.Text.Json.Nodes;
+
+namespace PanelEquipos.Pruebas;
+
+public class ModeloPruebas
+{
+    [Fact]
+    public void Deserializacion_ToleraNulosTextosYCamposDesconocidos()
+    {
+        var e = Estado.Leer("""
+            {"generado": "1800000000", "desconocido": {"x": 1},
+             "equipos": [
+               {"nombre": "A", "acceso": "ssh", "lectura": null, "lectura_actual": null, "ubuntu_activo": "true",
+                "recursos": {"cpu": null, "ram_tot": "16", "ram_libre": 4, "disco_tot": 0, "disco_libre": null,
+                             "red_rx": "x", "gpu": {"pct": 80, "temp": null}, "ubuntu": null},
+                "sesiones": {"claude": null, "codex": "2", "claude_activas": 1.0},
+                "claude": {"email": "a@example.com", "semanal": {"pct": 50, "at": 1800000000000, "reset": null},
+                           "modelos": [null, {"nombre": "Opus", "pct": null}]},
+                "codex": null},
+               null
+             ]}
+            """)!;
+        Assert.Equal(1_800_000_000, e.Generado);
+        var q = Assert.Single(e.Equipos);
+        Assert.Null(q.LecturaActual);
+        Assert.True(q.UbuntuActivo);
+        var r = q.Recursos!;
+        Assert.Null(r.Cpu);                // nunca un 0 % inventado
+        Assert.Equal(75, r.RamPct);
+        Assert.Null(r.DiscoPct);           // total 0 -> sin porcentaje
+        Assert.Null(r.RedRx);
+        Assert.False(r.Gpu!.EsDedicada);
+        Assert.Equal(0, q.Sesiones!.Claude);
+        Assert.Equal(2, q.Sesiones.Codex);
+        Assert.Equal(1_800_000_000, q.Claude!.Semanal!.At);   // milisegundos normalizados
+        Assert.NotNull(Analisis.PeorClaude(q.Claude, 1_800_000_000));
+    }
+
+    [Fact]
+    public void Deserializacion_EquiposNulos()
+    {
+        var e = Estado.Leer("""{"generado": 5, "equipos": null}""")!;
+        Assert.Empty(e.Equipos);
+        Assert.Null(Estado.Leer("   "));
+        Assert.Empty(Avisos.Evaluar(e, new Umbrales(), null, new RelojFijo(10)).Todos);
+    }
+
+    [Fact]
+    public void Texto_FormatosBasicos()
+    {
+        Assert.Equal("91%", Texto.Pct(90.6));
+        Assert.Equal("—", Texto.Pct(null));
+        Assert.Equal("hace 79 min", Texto.Hace(1000, 1000 + 79 * 60));
+        Assert.Equal("en 2 h 10 min", Texto.Falta(2 * 3600 + 600));
+        Assert.Equal("A, B y C", Texto.Lista(new[] { "A", "B", "C" }));
+        Assert.Equal("14,6", Texto.Num(14.56, "0.#"));
+    }
+}
+
+public class AjustesPruebas : IDisposable
+{
+    readonly string _dir = Path.Combine(Path.GetTempPath(), "ajustes-" + Guid.NewGuid().ToString("N"));
+    string Ruta => Path.Combine(_dir, "ajustes.json");
+
+    public AjustesPruebas() => Directory.CreateDirectory(_dir);
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch (IOException) { } }
+
+    [Fact]
+    public void Migracion_V1AV2()
+    {
+        File.WriteAllText(Ruta, """
+            {"Zoom": 1.5, "ZoomTira": 1.0, "Fija": true, "FijaX": 100, "FijaY": 200,
+             "ResumenBarra": false, "ResumenTira": true, "TiraX": 10, "TiraY": 20, "Filtro": "avisos"}
+            """);
+        var a = AlmacenAjustes.Cargar(Ruta, out var problema);
+        Assert.Null(problema);
+        Assert.Equal(2, a.Version);
+        Assert.Equal(Tamano.MuyGrande, a.Ficha.Tamano);
+        Assert.Equal(Tamano.Normal, a.Tira.Tamano);
+        Assert.True(a.Ficha.Fija);
+        Assert.Equal((100, 200), (a.Ficha.X, a.Ficha.Y));
+        Assert.False(a.Barra.Visible);
+        Assert.True(a.Tira.Visible);
+        Assert.Equal((10, 20), (a.Tira.X, a.Tira.Y));
+        Assert.Equal("agentes", a.Ficha.PestanaInicial);       // decision: por defecto «Con agentes»
+        Assert.Equal(EstiloTira.TablaClasica, a.Tira.Estilo);
+        Assert.Equal(PresetContenido.Agentes, a.Contenido.Preset);
+    }
+
+    [Fact]
+    public void Migracion_ClavesMuyAntiguas()
+    {
+        var a = AlmacenAjustes.Migrar(JsonNode.Parse("""{"Resumen": true, "EnBarra": false, "ResumenX": 5, "ResumenY": 6}"""));
+        Assert.False(a.Barra.Visible);
+        Assert.True(a.Tira.Visible);
+        Assert.Equal((5, 6), (a.Tira.X, a.Tira.Y));
+    }
+
+    [Fact]
+    public void Guardar_EsAtomicoYReversible()
+    {
+        var a = new Ajustes();
+        a.Barra.Estilo = EstiloBarra.Minimo;
+        a.Contenido.AplicarPreset(PresetContenido.Completo);
+        a.Umbrales.RamAtencion = 80;
+        Assert.True(AlmacenAjustes.Guardar(a, Ruta, out _));
+        Assert.False(File.Exists(Ruta + ".tmp"));
+        Assert.Contains("\"Minimo\"", File.ReadAllText(Ruta));   // enums como texto
+
+        var b = AlmacenAjustes.Cargar(Ruta, out var problema);
+        Assert.Null(problema);
+        Assert.Equal(EstiloBarra.Minimo, b.Barra.Estilo);
+        Assert.Equal(PresetContenido.Completo, b.Contenido.Preset);
+        Assert.Equal(ModoRecursos.Siempre, b.Contenido.Recursos);
+        Assert.Equal(80, b.Umbrales.RamAtencion);
+    }
+
+    [Fact]
+    public void Cargar_FicheroDanado_ApartaCopiaYUsaFabrica()
+    {
+        File.WriteAllText(Ruta, "{\"Version\": 2, \"Barra\": ");
+        var a = AlmacenAjustes.Cargar(Ruta, out var problema);
+        Assert.NotNull(problema);
+        Assert.True(File.Exists(Ruta + ".corrupto"));
+        Assert.True(a.Barra.Visible);
+    }
+
+    [Fact]
+    public void Normalizar_CorrigeValoresImposibles()
+    {
+        var a = AlmacenAjustes.Migrar(JsonNode.Parse("""
+            {"Version": 2, "Ficha": {"PestanaInicial": "nada", "Columnas": 9}, "Barra": {"Tamano": "MuyGrande", "AnchoMaximo": -4},
+             "Umbrales": {"RamAtencion": 300, "RamCritico": 50}, "Distro": "Ubuntu; rm -rf /"}
+            """));
+        Assert.Equal("agentes", a.Ficha.PestanaInicial);
+        Assert.Equal(3, a.Ficha.Columnas);
+        Assert.Equal(Tamano.Grande, a.Barra.Tamano);
+        Assert.Equal(0, a.Barra.AnchoMaximo);
+        Assert.Equal(85, a.Umbrales.RamAtencion);
+        Assert.Equal(85, a.Umbrales.RamCritico);
+        Assert.Equal("Ubuntu", a.Distro);
+    }
+
+    [Fact]
+    public void Presets_SeDetectan()
+    {
+        var c = Contenido.DePreset(PresetContenido.SoloCuotas);
+        Assert.Equal(ModoRecursos.Nunca, c.Recursos);
+        Assert.False(c.Sesiones);
+        Assert.Equal(PresetContenido.SoloCuotas, c.Detectar());
+        c.Sesiones = true;
+        Assert.Equal(PresetContenido.Personalizado, c.Detectar());
+        Assert.Equal(PresetContenido.Agentes, new Contenido().Detectar());
+    }
+
+    [Fact]
+    public void Clonar_EsIndependiente()
+    {
+        var a = new Ajustes();
+        var b = a.Clonar();
+        b.Umbrales.CuotaAtencion = 70;
+        b.Barra.Visible = false;
+        Assert.Equal(85, a.Umbrales.CuotaAtencion);
+        Assert.True(a.Barra.Visible);
+    }
+}

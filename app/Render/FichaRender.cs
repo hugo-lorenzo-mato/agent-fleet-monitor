@@ -1,0 +1,869 @@
+namespace PanelEquipos;
+
+/// Composicion de la ficha de detalle, independiente de la ventana (la usan la
+/// ficha real, la vista previa de Preferencias y las capturas):
+///   - cabecera fija: titulo, estado de los datos, botones y pestañas;
+///   - cuerpo desplazable: tarjetas 3C o lista compacta, avisos explicados,
+///     vista de un equipo o tabla de red.
+internal sealed class FichaRender
+{
+    public const int AnchoTarjetas = 790, AnchoLista = 760;
+
+    public Estado? Datos { get; set; }
+    public ResultadoAvisos Avisos { get; set; } = ResultadoAvisos.Vacio;
+    public Contenido Contenido { get; set; } = new();
+    public Umbrales Umbrales { get; set; } = new();
+    public EstiloFicha Estilo { get; set; } = EstiloFicha.Tarjetas;
+
+    /// "agentes", "todos", "avisos", "red" o "equipo" (vista de EquipoFoco).
+    public string Filtro { get; set; } = "agentes";
+    public string? EquipoFoco { get; set; }
+    /// Volver a esta pestaña desde la vista de un equipo.
+    public string FiltroAnterior { get; set; } = "avisos";
+    public bool InfoAbierta { get; set; }
+
+    public bool Fija { get; set; }
+    public bool SiempreEncima { get; set; } = true;
+    public bool Leyendo { get; set; }
+    public bool OcultarCorreos { get; set; }
+    public string? Error { get; set; }
+    public long? ProximaTick { get; set; }
+    public int Columnas { get; set; } = 1;
+    /// Hora para «hace X» (las capturas la fijan).
+    public long? AhoraFijo { get; set; }
+    public long Ahora => AhoraFijo ?? Formato.Ahora;
+
+    public Action? Cerrar, Actualizar, CambioVista, AlternarEncima;
+    /// Copia al portapapeles; devuelve si lo consiguio.
+    public Func<string, bool>? Copiar;
+
+    string? _avisoCopia;
+    bool _copiaOk;
+    long _avisoCopiaHasta;
+
+    static readonly Bitmap? Logo = CargarLogo();
+
+    static Bitmap? CargarLogo()
+    {
+        try
+        {
+            using var s = typeof(FichaRender).Assembly.GetManifestResourceStream("PanelEquipos.agent-fleet-monitor.ico");
+            if (s is null) return null;
+            using var ic = new Icon(s, 32, 32);
+            return ic.ToBitmap();
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException) { return null; }
+    }
+
+    public int AnchoBase => Estilo == EstiloFicha.ListaCompacta ? AnchoLista : AnchoTarjetas;
+    public int Ancho(Lienzo l) => l.S(AnchoBase) * Math.Max(1, Columnas);
+
+    void HacerCopia(string texto)
+    {
+        bool ok = Copiar?.Invoke(texto) ?? false;
+        _copiaOk = ok;
+        _avisoCopia = ok ? $"Copiado: {texto}" : "No se pudo copiar al portapapeles";
+        _avisoCopiaHasta = Environment.TickCount64 + 2200;
+    }
+
+    void IrA(string filtro, string? equipo = null)
+    {
+        if (filtro == "equipo") FiltroAnterior = Filtro == "equipo" ? FiltroAnterior : Filtro;
+        Filtro = filtro;
+        EquipoFoco = equipo;
+        CambioVista?.Invoke();
+    }
+
+    /// Equipos de una pestaña (también sirve para medir el alto maximo).
+    public List<Equipo> Visibles(string filtro)
+    {
+        var eqs = Datos?.Equipos ?? new();
+        return filtro switch
+        {
+            "agentes" => eqs.Where(q => Analisis.EsEquipoConAgentes(q) && (Contenido.Desconectados || Analisis.EnLinea(q))).ToList(),
+            "equipo" => eqs.Where(q => q.Nombre == EquipoFoco).ToList(),
+            _ => eqs.ToList(),
+        };
+    }
+
+    /// Compone. Devuelve el alto de la cabecera y el total (sin desplazar).
+    /// Con altoVisible > 0, el cuerpo se recorta y se desplaza «scroll» px.
+    public (int cabecera, int total) Componer(Lienzo l, int scroll = 0, int altoVisible = 0)
+    {
+        l.Zonas.Clear();
+        int ancho = Ancho(l);
+        int izq = l.S(16), der = ancho - l.S(16);
+        l.FondoTexto = Formato.Fondo;
+        int y = Cabecera(l, izq, der, l.S(14));
+        int cab = y;
+
+        var g = l.G;
+        System.Drawing.Drawing2D.GraphicsState? estado = null;
+        if (g != null && altoVisible > 0)
+        {
+            estado = g.Save();
+            g.SetClip(new Rectangle(0, cab, ancho, Math.Max(0, altoVisible - cab)));
+            g.TranslateTransform(0, -scroll);
+            l.DesplazamientoY = -scroll;
+            l.RecorteZonas = new Rectangle(0, cab, ancho, Math.Max(0, altoVisible - cab));
+        }
+        try
+        {
+            y = Cuerpo(l, izq, der, y);
+        }
+        finally
+        {
+            if (estado != null) g!.Restore(estado);
+            l.DesplazamientoY = 0;
+            l.RecorteZonas = null;
+        }
+        return (cab, y);
+    }
+
+    // ---- Cabecera -------------------------------------------------------------
+    int Cabecera(Lienzo l, int izq, int der, int y)
+    {
+        Font fTit = l.F("titulo"), fPeq = l.F("peq");
+        int xTit = izq;
+        if (Logo != null)
+        {
+            int li = l.S(20);
+            l.Imagen(Logo, new Rectangle(izq, y + (fTit.Height - li) / 2, li, li));
+            xTit += li + l.S(8);
+        }
+        l.Texto("Agent Fleet Monitor", fTit, Formato.Texto, xTit, y);
+
+        int derCab = der;
+        if (Fija)
+        {
+            int t = l.S(18);
+            var rx = new Rectangle(der - t, y + l.S(2), t, t);
+            if (l.Pinta)
+            {
+                int m = l.S(4);
+                float gr = Math.Max(1.5f, l.S(1.6));
+                l.Linea(Formato.Tenue, rx.Left + m, rx.Top + m, rx.Right - m, rx.Bottom - m, gr);
+                l.Linea(Formato.Tenue, rx.Right - m, rx.Top + m, rx.Left + m, rx.Bottom - m, gr);
+            }
+            l.Clic(rx, () => Cerrar?.Invoke());
+            derCab = rx.Left - l.S(8);
+            // Alternar «siempre encima» (chincheta).
+            derCab -= Boton(l, SiempreEncima ? "📌 Encima" : "📌 Normal", derCab, y, fTit, () => AlternarEncima?.Invoke(), !SiempreEncima) + l.S(6);
+        }
+        derCab -= Boton(l, Leyendo ? "Leyendo…" : "↻ Actualizar", derCab, y, fTit, () => Actualizar?.Invoke(), Leyendo) + l.S(10);
+
+        var (estado, col) = TextoEstado();
+        l.Texto(estado, fPeq, col, derCab, y + (fTit.Height - fPeq.Height) / 2,
+            w: Math.Max(l.S(40), derCab - (xTit + l.Ancho("Agent Fleet Monitor", fTit) + l.S(12))), derecha: true, corta: true);
+        y += fTit.Height + l.S(10);
+        y = Pestanas(l, izq, der, y);
+        l.Linea(Formato.Linea, izq, y, der, y);
+        return y + l.S(10);
+    }
+
+    int Boton(Lienzo l, string t, int derecha, int y, Font fTit, Action accion, bool apagado)
+    {
+        Font f = l.F("peq");
+        int w = l.Ancho(t, f) + l.S(16), h = f.Height + l.S(8);
+        var r = new Rectangle(derecha - w, y + (fTit.Height - h) / 2, w, h);
+        if (l.Pinta)
+        {
+            l.RedondeadoConBorde(Formato.Boton, Formato.Borde, r, l.S(6));
+            l.FondoTexto = Formato.Boton;
+            l.Texto(t, f, apagado ? Formato.Tenue : Formato.Texto, r.X + l.S(8), r.Y + l.S(4));
+            l.FondoTexto = Formato.Fondo;
+        }
+        l.Clic(r, accion);
+        return w;
+    }
+
+    (string, Color) TextoEstado()
+    {
+        if (_avisoCopia != null && Environment.TickCount64 < _avisoCopiaHasta)
+            return (_avisoCopia, _copiaOk ? Formato.Verde : Formato.Rojo);
+        long edad = Analisis.EdadDatos(Datos, Ahora);
+        if (Error != null)
+            return (Datos is null ? "Sin conexión con el recolector" : $"⚠ Sin conexión con el recolector · datos de hace {PanelEquipos.Texto.Edad(edad)}", Formato.Rojo);
+        if (Datos is null) return ("Leyendo…", Formato.Tenue);
+        if (edad > Umbrales.DatosViejosSeg)
+            return ($"⚠ Datos de hace {PanelEquipos.Texto.Edad(edad)}", Formato.Amarillo);
+        var sm = Analisis.SalidaMayoritaria(Datos);
+        string sal = sm is { } s ? (s.cuantos == s.total ? $" · todos salen por {s.salida}" : $" · {s.cuantos} de {s.total} salen por {s.salida}") : "";
+        string prox = Contenido.CuentaAtras
+            ? (Leyendo ? " · leyendo…" : ProximaTick is long px ? $" · próxima en {Math.Max(0, (px - Environment.TickCount64 + 999) / 1000)} s" : "")
+            : "";
+        return ($"Actualizado hace {PanelEquipos.Texto.Edad(edad)}{prox}{sal}", Formato.Tenue);
+    }
+
+    int Pestanas(Lienzo l, int izq, int der, int y)
+    {
+        var eqs = Datos?.Equipos ?? new();
+        int nAg = Visibles("agentes").Count;
+        int nAv = Avisos.Cuenta;
+        var tabs = new (string id, string lbl, int? badge)[]
+        {
+            ("agentes", $"Con agentes ({nAg})", null),
+            ("todos", $"Todos ({eqs.Count})", null),
+            ("avisos", "Avisos", nAv > 0 ? nAv : null),
+            ("red", "Red / Tailscale", null),
+        };
+        Font fT = l.F("peqbold"), fM = l.F("micro");
+        int hTab = fT.Height + l.S(10), pad = l.S(3);
+        var medidas = tabs.Select(t => l.S(10) + l.Ancho(t.lbl, fT) + (t.badge is int b ? l.S(6) + l.Ancho(b.ToString(), fM) + l.S(10) : 0) + l.S(10)).ToList();
+        int wTotal = pad * 2 + medidas.Sum() + l.S(4) * (tabs.Length - 1);
+        l.RedondeadoConBorde(Formato.Tarjeta, Formato.Linea, new Rectangle(izq, y, wTotal, hTab + pad * 2), l.S(8));
+        int x = izq + pad;
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            var (id, lbl, badge) = tabs[i];
+            bool act = Filtro == id;
+            var rt = new Rectangle(x, y + pad, medidas[i], hTab);
+            if (l.Pinta)
+            {
+                if (act) l.Redondeado(Formato.PestanaActiva, rt, l.S(6));
+                l.FondoTexto = act ? Formato.PestanaActiva : Formato.Tarjeta;
+                int xt = rt.X + l.S(10);
+                l.Texto(lbl, fT, act ? Formato.Texto : Formato.Tenue, xt, rt.Y + l.S(5));
+                if (badge is int bn)
+                {
+                    Color ac = Formato.PorSeveridad(Avisos.Maxima);
+                    int bh = fM.Height + l.S(2);
+                    l.Pastilla(bn.ToString(), fM, ac, Formato.Atenuar(ac, l.FondoTexto, 0.22),
+                        xt + l.Ancho(lbl, fT) + l.S(6), rt.Y + (rt.Height - bh) / 2, l.S(5), l.S(1), l.S(6));
+                }
+                l.FondoTexto = Formato.Fondo;
+            }
+            string cap = id;
+            l.Clic(rt, () => IrA(cap));
+            x += medidas[i] + l.S(4);
+        }
+        // A la derecha: el resumen de avisos con la misma cuenta que la insignia.
+        Color colRes = Avisos.Cuenta == 0 ? Formato.Verde : Formato.PorSeveridad(Avisos.Maxima);
+        if (izq + wTotal + l.S(20) + l.Ancho(Avisos.Encabezado, l.F("peq")) < der)
+            l.Texto(Avisos.Encabezado, l.F("peq"), colRes, der, y + pad + l.S(5), derecha: true);
+        return y + hTab + pad * 2 + l.S(8);
+    }
+
+    // ---- Cuerpo ---------------------------------------------------------------
+    int Cuerpo(Lienzo l, int izq, int der, int y)
+    {
+        var eqs = Datos?.Equipos ?? new();
+        if (eqs.Count == 0)
+        {
+            l.Texto(Error ?? "Recogiendo datos de los equipos…", l.F("normal"), Formato.Tenue, izq, y, der - izq, corta: true);
+            return y + l.F("normal").Height + l.S(16);
+        }
+        switch (Filtro)
+        {
+            case "red": return TablaRed(l, eqs, izq, der, y) + l.S(14);
+            case "avisos": return VistaAvisos(l, izq, der, y) + l.S(10);
+            case "equipo": return VistaEquipo(l, izq, der, y) + l.S(10);
+        }
+
+        var visibles = Visibles(Filtro);
+        if (visibles.Count == 0)
+        {
+            l.Texto("Sin equipos en esta vista.", l.F("normal"), Formato.Tenue, izq, y);
+            return y + l.F("normal").Height + l.S(18);
+        }
+        bool todos = Filtro == "todos";
+        var principales = todos ? visibles.Where(q => q.Recursos != null || q.SshFallando || q.TieneAgentes).ToList() : visibles;
+        var pie = todos ? visibles.Except(principales).ToList() : new List<Equipo>();
+
+        y = Estilo == EstiloFicha.ListaCompacta
+            ? Lista(l, principales, izq, der, y)
+            : Tarjetas(l, principales, y);
+        if (pie.Count > 0) y = PieSinDatos(l, pie, izq, der, y);
+        return y + l.S(6);
+    }
+
+    int Tarjetas(Lienzo l, List<Equipo> eqs, int y)
+    {
+        var sm = Analisis.SalidaMayoritaria(Datos)?.salida;
+        int colW = l.S(AnchoBase), cw = colW - l.S(32);
+        int cols = Math.Max(1, Columnas);
+        var yCol = Enumerable.Repeat(y, cols).ToArray();
+        var med = l.Medidor();
+        foreach (var q in eqs)
+        {
+            int col = Array.IndexOf(yCol, yCol.Min());
+            int cx = col * colW + l.S(16);
+            int alto = Tarjeta(med, q, cx, cx + cw, 0, sm);
+            if (l.Pinta) Tarjeta(l, q, cx, cx + cw, yCol[col], sm);
+            yCol[col] += alto + l.S(9);
+        }
+        return yCol.Max();
+    }
+
+    int Tarjeta(Lienzo l, Equipo q, int x0, int x1, int y0, string? salidaMay) =>
+        q.Recursos != null && Contenido.Recursos != ModoRecursos.Nunca
+            ? BloqueEquipo(l, q, x0, x1, y0, salidaMay)
+            : BloqueCorto(l, q, x0, x1, y0, salidaMay);
+
+    /// Franja inferior de «Todos» para equipos solo de red o apagados (se parte en líneas).
+    int PieSinDatos(Lienzo l, List<Equipo> pie, int izq, int der, int y)
+    {
+        Font fp = l.F("peq"), fb = l.F("peqbold");
+        int d = l.S(8), linea = fp.Height + l.S(6);
+        var piezas = pie.Select(q => (q, desc: DescribirSinDatos(q))).ToList();
+        int ancho(int i) => d + l.S(6) + l.Ancho(piezas[i].q.Nombre, fb) + l.S(6) + l.Ancho(piezas[i].desc, fp) + l.S(22);
+        int lineas = 1, xm = izq + l.S(14);
+        for (int i = 0; i < piezas.Count; i++)
+        {
+            if (xm + ancho(i) > der - l.S(8) && xm > izq + l.S(14)) { lineas++; xm = izq + l.S(14); }
+            xm += ancho(i);
+        }
+        int h = lineas * linea + l.S(10);
+        l.RedondeadoConBorde(Formato.Tarjeta, Formato.Linea, new Rectangle(izq, y, der - izq, h), l.S(9));
+        l.FondoTexto = Formato.Tarjeta;
+        int xp = izq + l.S(14), yp = y + l.S(8);
+        for (int i = 0; i < piezas.Count; i++)
+        {
+            if (xp + ancho(i) > der - l.S(8) && xp > izq + l.S(14)) { xp = izq + l.S(14); yp += linea; }
+            var (q, desc) = piezas[i];
+            bool on = q.Tailscale?.Online == true;
+            if (on) l.Aro(Formato.Verde, xp, yp + (fp.Height - d) / 2, d);
+            else l.Punto(Formato.Gris, xp, yp + (fp.Height - d) / 2, d);
+            int xn = xp + d + l.S(6);
+            l.Texto(q.Nombre, fb, on ? Formato.Texto : Formato.Tenue, xn, yp);
+            xn += l.Ancho(q.Nombre, fb) + l.S(6);
+            l.Texto(desc, fp, Formato.Tenue, xn, yp);
+            xp += ancho(i);
+        }
+        l.FondoTexto = Formato.Fondo;
+        return y + h + l.S(8);
+    }
+
+    // ---- Pestaña Avisos -------------------------------------------------------
+    int VistaAvisos(Lienzo l, int izq, int der, int y)
+    {
+        Font fEnc = l.F("fuerte"), fP = l.F("peq");
+        Color colEnc = Avisos.Cuenta == 0 ? Formato.Verde : Formato.PorSeveridad(Avisos.Maxima);
+        l.Texto(Avisos.Encabezado, fEnc, colEnc, izq, y);
+        if (Avisos.Cuenta > 0)
+            l.Texto("Clic en un aviso para ver su equipo", fP, Formato.Tenue, der, y + (fEnc.Height - fP.Height) / 2, derecha: true);
+        y += fEnc.Height + l.S(8);
+
+        foreach (var a in Avisos.Activos)
+            y = FilaAviso(l, a, izq, der, y) + l.S(6);
+
+        var info = Avisos.Informativos;
+        if (info.Count > 0)
+        {
+            y += l.S(4);
+            string t = $"{(InfoAbierta ? "▾" : "▸")} Estado de datos y desconectados ({info.Count})";
+            Font fb = l.F("peqbold");
+            var r = new Rectangle(izq, y - l.S(3), l.Ancho(t, fb) + l.S(12), fb.Height + l.S(6));
+            l.Texto(t, fb, Formato.Tenue, izq, y);
+            l.Clic(r, () => { InfoAbierta = !InfoAbierta; CambioVista?.Invoke(); });
+            y += fb.Height + l.S(8);
+            if (InfoAbierta)
+                foreach (var a in info)
+                    y = FilaAviso(l, a, izq, der, y) + l.S(6);
+        }
+        return y;
+    }
+
+    int FilaAviso(Lienzo l, Aviso a, int izq, int der, int y)
+    {
+        Font fTit = l.F("fuerte"), fP = l.F("peq"), fM = l.F("micro");
+        int pad = l.S(12);
+        int h = l.S(9) + fTit.Height + l.S(4) + fP.Height + l.S(9);
+        Color ac = Formato.PorSeveridad(a.Severidad);
+        Color bg = a.Activo ? Formato.Atenuar(ac, Formato.Tarjeta, 0.08) : Formato.Tarjeta;
+        var r = new Rectangle(izq, y, der - izq, h);
+        if (l.Pinta)
+        {
+            l.RedondeadoConBorde(bg, Formato.Linea, r, l.S(8));
+            if (a.Activo) l.Redondeado(ac, new Rectangle(izq, y + l.S(3), l.S(3), h - l.S(6)), l.S(2));
+        }
+        l.FondoTexto = bg;
+        int yt = y + l.S(9);
+        int xp = izq + pad;
+        string sev = Formato.NombreSeveridad(a.Severidad);
+        int bh = fM.Height + l.S(4);
+        xp += l.Pastilla(sev, fM, ac, Formato.Atenuar(ac, bg, 0.2), xp, yt + (fTit.Height - bh) / 2, l.S(6), l.S(2), l.S(5)) + l.S(10);
+        l.Texto(a.Titulo, fTit, a.Activo ? Formato.Texto : Formato.Tenue, xp, yt);
+        int xe = xp + l.Ancho(a.Titulo, fTit) + l.S(10);
+        string eqs = PanelEquipos.Texto.Lista(a.Afectados.Count > 0 ? a.Afectados : new[] { a.Equipo });
+        string edad = a.Desde is long d ? PanelEquipos.Texto.Hace(d, Ahora) : "";
+        int wEdad = l.Ancho(edad, fP);
+        l.Texto(edad, fP, Formato.Tenue, der - pad, yt + (fTit.Height - fP.Height) / 2, derecha: true);
+        l.Texto("· " + eqs, l.F("peqbold"), Formato.Tenue, xe, yt + (fTit.Height - fP.Height) / 2,
+            Math.Max(l.S(30), der - pad - wEdad - l.S(10) - xe), corta: true);
+
+        string detalle = a.Detalle;
+        if (a.Cuenta != null)
+            detalle = (OcultarCorreos ? "cuenta oculta" : a.Cuenta) + " · " + detalle;
+        l.Texto(detalle, fP, Formato.Tenue, xp, yt + fTit.Height + l.S(4), der - pad - xp, corta: true);
+        l.FondoTexto = Formato.Fondo;
+
+        string destino = a.Afectados.Count > 0 ? a.Afectados[0] : a.Equipo;
+        if ((Datos?.Equipos ?? new()).Any(q => q.Nombre == destino))
+            l.Clic(r, () => IrA("equipo", destino));
+        return y + h;
+    }
+
+    // ---- Vista de un equipo ---------------------------------------------------
+    int VistaEquipo(Lienzo l, int izq, int der, int y)
+    {
+        Font fb = l.F("peqbold");
+        string volver = FiltroAnterior switch { "avisos" => "← Avisos", "todos" => "← Todos", "red" => "← Red", _ => "← Con agentes" };
+        int w = l.Ancho(volver, fb) + l.S(16), h = fb.Height + l.S(8);
+        var r = new Rectangle(izq, y, w, h);
+        if (l.Pinta)
+        {
+            l.RedondeadoConBorde(Formato.Boton, Formato.Borde, r, l.S(6));
+            l.FondoTexto = Formato.Boton;
+            l.Texto(volver, fb, Formato.Texto, izq + l.S(8), y + l.S(4));
+            l.FondoTexto = Formato.Fondo;
+        }
+        l.Clic(r, () => IrA(FiltroAnterior));
+        y += h + l.S(10);
+
+        var q = Visibles("equipo").FirstOrDefault();
+        if (q is null)
+        {
+            l.Texto("Ese equipo ya no está en los datos.", l.F("normal"), Formato.Tenue, izq, y);
+            return y + l.F("normal").Height + l.S(10);
+        }
+        int cw = l.S(AnchoBase) - l.S(32);
+        int alto = Tarjeta(l.Medidor(), q, izq, izq + cw, 0, Analisis.SalidaMayoritaria(Datos)?.salida);
+        if (l.Pinta) Tarjeta(l, q, izq, izq + cw, y, Analisis.SalidaMayoritaria(Datos)?.salida);
+        y += alto + l.S(12);
+        foreach (var a in Avisos.DeEquipo(q.Nombre, incluirInfo: true))
+            y = FilaAviso(l, a, izq, izq + cw, y) + l.S(6);
+        return y;
+    }
+
+    // ---- Lista compacta -------------------------------------------------------
+    int Lista(Lienzo l, List<Equipo> eqs, int izq, int der, int y)
+    {
+        int w = der - izq;
+        Font fH = l.F("micro"), fN = l.F("fuerte"), fV = l.F("num"), fP = l.F("peq");
+        int[] xs = { izq + l.S(12), izq + (int)(w * 0.25), izq + (int)(w * 0.43), izq + (int)(w * 0.60), izq + (int)(w * 0.72), der - l.S(12) };
+        string[] hdr = { "EQUIPO", "CLAUDE", "CODEX", "SESIONES", "SISTEMA", "DATOS" };
+        int hRow = Math.Max(fN.Height, fV.Height) + l.S(12);
+        int hTotal = fH.Height + l.S(14) + eqs.Count * hRow;
+        l.RedondeadoConBorde(Formato.Tarjeta, Formato.Linea, new Rectangle(izq, y, w, hTotal), l.S(10));
+        l.FondoTexto = Formato.Tarjeta;
+        int yr = y + l.S(8);
+        bool[] visible = { true, Contenido.Claude, Contenido.Codex, Contenido.Sesiones, Contenido.Recursos != ModoRecursos.Nunca, true };
+        for (int i = 0; i < hdr.Length; i++)
+            if (visible[i]) l.Texto(hdr[i], fH, Formato.Tenue, xs[i], yr, derecha: i == 5);
+        yr += fH.Height + l.S(6);
+
+        foreach (var q in eqs)
+        {
+            l.Linea(Formato.LineaSuave, izq + l.S(8), yr, der - l.S(8), yr);
+            int yt = yr + l.S(6);
+            bool online = Analisis.EnLinea(q);
+            var sev = Avisos.MaximaDe(q.Nombre);
+            int d = l.S(8);
+            Color dot = !online ? Formato.Gris : sev is { } s ? Formato.PorSeveridad(s) : Formato.Verde;
+            l.Punto(dot, xs[0], yt + (fN.Height - d) / 2, d);
+            l.Texto(q.Nombre, fN, online ? Formato.Texto : Formato.Tenue, xs[0] + d + l.S(8), yt, xs[1] - xs[0] - d - l.S(16), corta: true);
+            int yv = yt + (fN.Height - fV.Height) / 2;
+            if (Contenido.Claude) CeldaCuota(l, Analisis.PeorClaude(q.Claude, Ahora, Contenido.Cinco), xs[1], yv, fV, fP, xs[2] - xs[1] - l.S(8));
+            if (Contenido.Codex) CeldaCuota(l, Analisis.PeorCodex(q.Codex, Ahora, Contenido.Cinco), xs[2], yv, fV, fP, xs[3] - xs[2] - l.S(8));
+            int yp = yt + (fN.Height - fP.Height) / 2;
+            if (Contenido.Sesiones)
+            {
+                var ses = Analisis.SesionesVivas(q, Datos, Ahora, Umbrales.DatosViejosSeg);
+                string st = ses is null ? "—" : $"{ses.ClaudeActivas + ses.CodexActivas}/{ses.Claude + ses.Codex}"
+                    + (Contenido.Subagentes && ses.ClaudeAgentes + ses.CodexAgentes > 0 ? $" +{ses.ClaudeAgentes + ses.CodexAgentes}" : "");
+                l.Texto(st, fP, ses is null ? Formato.Gris : Formato.Texto, xs[3], yp);
+            }
+            if (Contenido.Recursos != ModoRecursos.Nunca)
+            {
+                var avs = Avisos.DeEquipo(q.Nombre).Where(a => a.Categoria is CategoriaAviso.Recursos or CategoriaAviso.Conexion).ToList();
+                string sis; Color sc;
+                if (!online) { sis = "desconectado"; sc = Formato.Gris; }
+                else if (avs.Count > 0) { sis = avs[0].Corto + (avs.Count > 1 ? $" +{avs.Count - 1}" : ""); sc = Formato.PorSeveridad(avs[0].Severidad); }
+                else if (q.Recursos is { } r) { sis = Contenido.Recursos == ModoRecursos.Siempre ? $"CPU {Formato.Pct(r.Cpu)} · RAM {Formato.Pct(r.RamPct)}" : "OK"; sc = Contenido.Recursos == ModoRecursos.Siempre ? Formato.Tenue : Formato.Verde; }
+                else { sis = "—"; sc = Formato.Gris; }
+                l.Texto(sis, fP, sc, xs[4], yp, xs[5] - xs[4] - l.S(60), corta: true);
+            }
+            string datos = q.LecturaActual == true ? "ahora" : q.Lectura is long le ? PanelEquipos.Texto.Hace(le, Ahora) : "—";
+            l.Texto(datos, fP, q.LecturaActual == true ? Formato.Tenue : Formato.Amarillo, xs[5], yp, derecha: true);
+            var fila = new Rectangle(izq, yr, w, hRow);
+            string nom = q.Nombre;
+            l.Clic(fila, () => IrA("equipo", nom));
+            yr += hRow;
+        }
+        l.FondoTexto = Formato.Fondo;
+        return y + hTotal + l.S(8);
+    }
+
+    void CeldaCuota(Lienzo l, CuotaDom? d, int x, int y, Font fV, Font fP, int w)
+    {
+        if (d is not { } v || Formato.Cifra(v, Contenido.DatosAntiguos) is not string t)
+        {
+            l.Texto("—", fP, Formato.Gris, x, y);
+            return;
+        }
+        l.Texto(t, fV, Formato.ColorCifra(v, false, Formato.Tarjeta), x, y, w, corta: true);
+    }
+
+    // ---- Tarjeta 3C completa ---------------------------------------------------
+    int BloqueEquipo(Lienzo l, Equipo q, int x0, int x1, int y0, string? salidaMay)
+    {
+        var r = q.Recursos!;
+        var u = Umbrales;
+        var avisosRec = Avisos.DeEquipo(q.Nombre).Where(a => a.Categoria == CategoriaAviso.Recursos).ToList();
+        Severidad? sevRec = avisosRec.Count == 0 ? null : avisosRec.Max(a => a.Severidad);
+        int w = x1 - x0, pad = l.S(14);
+        Font fEq = l.F("equipo"), fBig = l.F("numgrande"), fNp = l.F("numpeq"), fP = l.F("peq");
+
+        int hBand = fEq.Height + l.S(18);
+        int hCeldas = fBig.Height + fNp.Height + l.S(16);
+        int hBody = l.S(10) + hCeldas + l.S(10) + FilasCuota(l.Medidor(), q, 0, 0, 0);
+        if (q.UbuntuActivo == false && q.TieneAgentes) hBody += fP.Height + l.S(8);
+        int hTotal = hBand + hBody + l.S(4);
+
+        var g = l.G;
+        if (g != null)
+        {
+            l.RedondeadoConBorde(Formato.Tarjeta, Formato.Linea, new Rectangle(x0, y0, w, hTotal), l.S(10));
+            // Banda de cabecera: recorte con Save/Restore (sin crear Region que haya que liberar).
+            var st = g.Save();
+            g.SetClip(new Rectangle(x0 + 1, y0 + 1, w - 2, hBand - 1), System.Drawing.Drawing2D.CombineMode.Intersect);
+            l.Redondeado(Formato.TarjetaCab, new Rectangle(x0 + 1, y0 + 1, w - 2, hBand + l.S(10)), l.S(9));
+            g.Restore(st);
+            l.Linea(Formato.Linea, x0 + 1, y0 + hBand, x1 - 1, y0 + hBand);
+            var sevEq = Avisos.MaximaDe(q.Nombre);
+            if (sevEq >= Severidad.Atencion)
+                l.Redondeado(Formato.PorSeveridad(sevEq), new Rectangle(x0, y0 + l.S(3), l.S(3), hTotal - l.S(6)), l.S(2));
+        }
+
+        // --- Banda de cabecera ---
+        l.FondoTexto = Formato.TarjetaCab;
+        int yh = y0 + l.S(9), d = l.S(8);
+        Color dot = Avisos.MaximaDe(q.Nombre) is { } sd ? Formato.PorSeveridad(sd) : Formato.Verde;
+        l.Punto(dot, x0 + pad, yh + (fEq.Height - d) / 2, d);
+        int xn = x0 + pad + d + l.S(8);
+        l.Texto(q.Nombre, fEq, Formato.Texto, xn, yh);
+        int xb = xn + l.Ancho(q.Nombre, fEq) + l.S(10);
+
+        string badge = avisosRec.Count == 0 ? "Recursos OK" : string.Join(" · ", avisosRec.Take(3).Select(a => a.Corto));
+        Color bFg = Formato.PorSeveridad(sevRec);
+        Font fBp = l.F("numpeqbold");
+        int hBg = fBp.Height + l.S(5);
+        xb += l.Pastilla(badge, fBp, bFg, Formato.Atenuar(bFg, Formato.TarjetaCab, avisosRec.Count == 0 ? 0.14 : 0.19),
+            xb, yh + (fEq.Height - hBg) / 2, l.S(7), l.S(2), l.S(8));
+
+        int derCab = BotonSsh(l, q, x1 - pad, yh, fEq);
+        var meta = new List<string> { Via(q) };
+        if (salidaMay == null || r.Salida != salidaMay)
+            if (r.Salida != null || q.Tailscale != null)
+                meta.Add(r.Salida is string s ? $"sale por {s}" : "sin exit node");
+        if (r.EncendidoS is long enc) meta.Add($"encendido {Formato.Duracion(enc)}");
+        l.Texto(string.Join(" · ", meta), fP, Formato.Tenue, derCab, yh + (fEq.Height - fP.Height) / 2,
+            Math.Max(l.S(30), derCab - xb - l.S(10)), derecha: true, corta: true);
+
+        // --- Rejilla de celdas de hardware (sin barras) ---
+        l.FondoTexto = Formato.Tarjeta;
+        int y = y0 + hBand + l.S(10);
+        var celdas = new List<(string lbl, string val, string sub, Severidad? sev)>
+        {
+            ("CPU", Formato.Pct(r.Cpu), "", Avisos_NivelCarga(r.Cpu)),
+            ("RAM", Formato.Pct(r.RamPct), r.RamUsada is double ru && r.RamTot is double rt ? $"{ru.ToString("0.#", Formato.Es)}/{rt:0} GB" : "", PanelEquipos.Avisos.NivelRam(r.RamPct, u)),
+        };
+        if (r.Gpu is { EsDedicada: true } gp)
+        {
+            string sub = gp.VramUsada is double vu && gp.VramTot is double vt ? $"{vu.ToString("0.#", Formato.Es)}/{vt:0} GB" : "";
+            if (gp.Temp is double t) sub += (sub.Length > 0 ? " " : "") + $"{t:0}°";
+            var sev = Max(Max(Avisos_NivelCarga(gp.Pct), PanelEquipos.Avisos.NivelRam(gp.VramPct, u)), PanelEquipos.Avisos.NivelTemp(gp.Temp, u));
+            celdas.Add(("GPU", Formato.Pct(gp.Pct), sub, sev));
+        }
+        string discoSub = r.DiscoLibre is double dl
+            ? (dl >= 1000 ? $"{(dl / 1000.0).ToString("0.#", Formato.Es)} TB libres" : $"{dl:0} GB libres") : "";
+        celdas.Add(("DISCO", Formato.Pct(r.DiscoPct), discoSub, PanelEquipos.Avisos.NivelDisco(r, u)));
+        if (r.DiscoActivo is double da)
+            celdas.Add(("E/S", Formato.Pct(da), $"↓{Formato.TasaCorta(r.DiscoLee)} ↑{Formato.TasaCorta(r.DiscoEsc)}", Avisos_NivelCarga(da)));
+        if (r.RedRx != null)
+            celdas.Add(("RED", $"↓{Formato.TasaCorta(r.RedRx)}", $"↑{Formato.TasaCorta(r.RedTx)}", null));
+
+        int gap = l.S(7), n = celdas.Count;
+        int cellW = (w - 2 * pad - (n - 1) * gap) / n;
+        Font fMi = l.F("micro");
+        for (int k = 0; k < n; k++)
+        {
+            int cx = x0 + pad + k * (cellW + gap);
+            var (lbl, val, sub, sev) = celdas[k];
+            Color ac = Formato.PorSeveridad(sev);
+            Color cBg = sev != null ? Formato.Atenuar(ac, Formato.Tarjeta, 0.14) : Formato.Celda;
+            Color cBd = sev != null ? Formato.Atenuar(ac, Formato.Tarjeta, 0.48) : Formato.Linea;
+            l.RedondeadoConBorde(cBg, cBd, new Rectangle(cx, y, cellW, hCeldas), l.S(7));
+            l.FondoTexto = cBg;
+            int px = cx + l.S(8), py = y + l.S(6);
+            l.Texto(lbl, fMi, Formato.Tenue, px, py + (fBig.Height - fMi.Height) / 2);
+            l.Texto(val, fBig, sev != null ? ac : Formato.Texto, cx + cellW - l.S(8), py, derecha: true);
+            if (sub.Length > 0) l.Texto(sub, fNp, Formato.Tenue, px, py + fBig.Height + l.S(2), cellW - l.S(16), corta: true);
+        }
+        l.FondoTexto = Formato.Tarjeta;
+        y += hCeldas + l.S(10);
+
+        y = FilasCuota(l, q, x0 + pad, x1 - pad, y);
+        if (q.UbuntuActivo == false && q.TieneAgentes)
+        {
+            string t = q.Lectura is long le ? $"Ubuntu apagado · cuentas leídas {PanelEquipos.Texto.Hace(le, Ahora)}" : "Ubuntu apagado · sin datos de cuentas";
+            l.Texto(t, fP, Formato.Tenue, x0 + pad, y, w - 2 * pad, corta: true);
+        }
+        l.FondoTexto = Formato.Fondo;
+        return hTotal;
+    }
+
+    Severidad? Avisos_NivelCarga(double? pct) => PanelEquipos.Avisos.NivelCarga(pct, Umbrales);
+
+    static Severidad? Max(Severidad? a, Severidad? b) => a is null ? b : b is null ? a : (Severidad)Math.Max((int)a, (int)b);
+
+    int BotonSsh(Lienzo l, Equipo q, int derecha, int yh, Font fEq)
+    {
+        if (string.IsNullOrEmpty(q.SshAlias)) return derecha;
+        Font f = l.F("peqbold");
+        int ws = l.Ancho("ssh", f) + l.S(14), hs = f.Height + l.S(5);
+        var rs = new Rectangle(derecha - ws, yh + (fEq.Height - hs) / 2, ws, hs);
+        if (l.Pinta)
+        {
+            var ant = l.FondoTexto;
+            l.RedondeadoConBorde(Formato.Boton, Formato.Borde, rs, l.S(5));
+            l.FondoTexto = Formato.Boton;
+            l.Texto("ssh", f, Formato.Tenue, rs.X + l.S(7), rs.Y + l.S(2));
+            l.FondoTexto = ant;
+        }
+        string alias = q.SshAlias!;
+        l.Clic(rs, () => HacerCopia($"ssh {alias}"));
+        return rs.Left - l.S(8);
+    }
+
+    /// Filas de Claude y Codex de una tarjeta (con l.G nulo, solo mide).
+    int FilasCuota(Lienzo l, Equipo q, int izq, int der, int y)
+    {
+        var ses = Analisis.SesionesVivas(q, Datos, Ahora, Umbrales.DatosViejosSeg);
+        bool lecturaViva = ses != null;
+        if (Contenido.Claude && q.Claude is { } cl)
+            y = FilaCuota(l, "Claude", Formato.Claude, cl.Email, Analisis.Comparten(Datos, q, true),
+                Analisis.VentanasClaude(cl, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg),
+                lecturaViva, ses?.Claude ?? 0, ses?.ClaudeActivas ?? 0, ses?.ClaudeAgentes ?? 0, izq, der, y);
+        if (Contenido.Codex && q.Codex is { } cx)
+            y = FilaCuota(l, "Codex", Formato.Codex, cx.Email, Analisis.Comparten(Datos, q, false),
+                Analisis.VentanasCodex(cx, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg),
+                lecturaViva, ses?.Codex ?? 0, ses?.CodexActivas ?? 0, ses?.CodexAgentes ?? 0, izq, der, y);
+        return y;
+    }
+
+    int FilaCuota(Lienzo l, string servicio, Color colSvc, string? email, List<string> otros, List<CuotaDom> ventanas,
+        bool lecturaViva, int sesiones, int activas, int agentes, int izq, int der, int y)
+    {
+        Font fN = l.F("normal"), fP = l.F("peq"), fNum = l.F("num"), fMi = l.F("micro"), fF = l.F("fuerte");
+        l.Linea(Formato.LineaSuave, izq, y, der, y);
+        y += l.S(7);
+
+        // Derecha: 5h XX% · 7d YY% · modelos [+ chip «hace X h» si hay datos antiguos]
+        var vals = new List<(string t, Font f, Color c, bool chip)>();
+        long? edadVieja = null;
+        foreach (var d in ventanas)
+        {
+            if (d.Viejo && Contenido.DatosAntiguos == ModoAntiguos.Ocultar) continue;
+            if (vals.Count > 0) vals.Add((" · ", fP, Formato.Gris, false));
+            string etiqueta = d.EsCinco ? "5h" : d.Etiqueta;
+            if (d.Reiniciada) { vals.Add(($"{etiqueta} ↺", fNum, Formato.Tenue, false)); continue; }
+            Color c = Formato.PorPorcentaje(d.Pct);
+            if (d.Viejo) { c = Formato.Atenuar(c, Formato.Tarjeta, 0.62); edadVieja ??= d.At; }
+            vals.Add(($"{etiqueta} {(d.Viejo ? "~" : "")}{Formato.Pct(d.Pct)}", fNum, c, false));
+        }
+        if (edadVieja is long av) vals.Add((PanelEquipos.Texto.Hace(av, Ahora), fMi, Formato.Amarillo, true));
+
+        int totalW = vals.Sum(z => z.chip ? l.S(8) + l.Ancho(z.t, z.f) + l.S(12) : l.Ancho(z.t, z.f));
+        int xv = der - totalW;
+        foreach (var (t, f, c, chip) in vals)
+        {
+            if (chip)
+            {
+                xv += l.S(8);
+                int ch = f.Height + l.S(4);
+                xv += l.Pastilla(t, f, c, Formato.Atenuar(Formato.Amarillo, Formato.Tarjeta, 0.16), xv, y + (fN.Height - ch) / 2, l.S(6), l.S(2), l.S(4));
+            }
+            else
+            {
+                l.Texto(t, f, c, xv, y + (fN.Height - f.Height) / 2);
+                xv += l.Ancho(t, f);
+            }
+        }
+        if (vals.Count == 0) l.Texto("sin dato", fP, Formato.Tenue, der, y + l.S(1), derecha: true);
+
+        // Izquierda: servicio + correo + compartida
+        l.Texto(servicio, fF, colSvc, izq, y);
+        int xe = izq + l.S(60);
+        int maxEmailW = Math.Max(l.S(60), der - totalW - xe - l.S(14));
+        string shared = otros.Count > 0 ? " · también en " + string.Join(", ", otros) : "";
+        if (OcultarCorreos && email != null)
+        {
+            const string marca = "correo oculto";
+            int wb = l.Ancho("correo.oculto@ejemplo.com", fN), hb = fN.Height + l.S(2);
+            if (l.Pinta)
+            {
+                l.Redondeado(Formato.Borde, new Rectangle(xe - l.S(4), y - l.S(1), wb + l.S(8), hb), l.S(4));
+                l.FondoTexto = Formato.Borde;
+                l.Texto(marca, fP, Formato.Tenue, xe + (wb - l.Ancho(marca, fP)) / 2, y + (hb - fP.Height) / 2 - l.S(1));
+                l.FondoTexto = Formato.Tarjeta;
+            }
+            if (shared.Length > 0)
+                l.Texto(shared, fP, Formato.Tenue, xe + wb + l.S(6), y + (fN.Height - fP.Height) / 2, Math.Max(l.S(20), maxEmailW - wb - l.S(6)), corta: true);
+        }
+        else
+        {
+            string correo = email ?? "cuenta desconocida";
+            int wc = l.Ancho(correo, fN);
+            l.Texto(correo, fN, Formato.Texto, xe, y, Math.Min(wc + 2, maxEmailW), corta: true);
+            if (shared.Length > 0 && wc + l.S(8) < maxEmailW)
+                l.Texto(shared, fP, Formato.Tenue, xe + wc, y + (fN.Height - fP.Height) / 2, maxEmailW - wc, corta: true);
+        }
+
+        // Segunda linea: sesiones a la izquierda + reinicio a la derecha
+        y += fN.Height + l.S(3);
+        int xs = xe;
+        if (!Contenido.Sesiones) { }
+        else if (!lecturaViva) l.Texto("sesiones sin lectura actual", fP, Formato.Gris, xs, y);
+        else if (sesiones > 0 && activas > 0)
+        {
+            xs += l.Pastilla($"{activas} trabajando", fMi, Formato.Texto, Formato.Atenuar(Formato.Texto, Formato.Tarjeta, 0.11), xs, y, l.S(6), l.S(1), l.S(4)) + l.S(6);
+            string resto = $"de {PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")}"
+                + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "");
+            l.Texto(resto, fP, Formato.Tenue, xs, y);
+        }
+        else if (sesiones > 0)
+        {
+            string t = $"{PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")} en espera"
+                + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "");
+            l.Texto(t, fP, Formato.Tenue, xs, y);
+        }
+        else l.Texto("sin sesiones", fP, Formato.Gris, xs, y);
+
+        string rein = Reinicio(ventanas);
+        if (rein.Length > 0) l.Texto(rein, fP, Formato.Tenue, der, y, derecha: true);
+        return y + fP.Height + l.S(6);
+    }
+
+    string Reinicio(List<CuotaDom> ventanas)
+    {
+        var c5 = ventanas.FirstOrDefault(z => z.EsCinco);
+        var sm = ventanas.FirstOrDefault(z => z.Etiqueta == "7d");
+        bool hay5 = ventanas.Any(z => z.EsCinco), hay7 = ventanas.Any(z => z.Etiqueta == "7d");
+        if (hay7 && sm.Reiniciada) return "semanal reiniciada · pendiente de lectura";
+        if (hay5 && !c5.Reiniciada && c5.Pct >= 70 && c5.Reset is long r5 && r5 > Ahora)
+            return $"reinicio {PanelEquipos.Texto.Cuando(r5, Ahora)} (5h)" + (hay7 && sm.Reset is long r7 ? $" · {PanelEquipos.Texto.Cuando(r7, Ahora)} (7d)" : "");
+        return hay7 && sm.Reset is long r && r > Ahora ? $"reinicio {PanelEquipos.Texto.Cuando(r, Ahora)}" : "";
+    }
+
+    /// Tarjeta corta: SSH sin respuesta, desconectado (con sus cuentas en caché) o sin recursos.
+    int BloqueCorto(Lienzo l, Equipo q, int x0, int x1, int y0, string? salidaMay)
+    {
+        int w = x1 - x0, pad = l.S(14);
+        Font fEq = l.F("equipo"), fP = l.F("peq");
+        int hCab = fEq.Height + l.S(18);
+        bool sshFail = q.SshFallando;
+        bool online = Analisis.EnLinea(q);
+        int hCuotas = q.TieneAgentes ? FilasCuota(l.Medidor(), q, 0, 0, 0) : 0;
+        int h = hCab + (hCuotas > 0 ? hCuotas + l.S(4) : 0);
+
+        if (l.Pinta)
+        {
+            l.RedondeadoConBorde(Formato.Tarjeta, Formato.Linea, new Rectangle(x0, y0, w, h), l.S(9));
+            var sev = Avisos.MaximaDe(q.Nombre);
+            if (sev >= Severidad.Atencion) l.Redondeado(Formato.PorSeveridad(sev), new Rectangle(x0, y0 + l.S(3), l.S(3), h - l.S(6)), l.S(2));
+        }
+        l.FondoTexto = Formato.Tarjeta;
+        int yh = y0 + l.S(9), d = l.S(8);
+        if (sshFail) l.Punto(Formato.Naranja, x0 + pad, yh + (fEq.Height - d) / 2, d);
+        else if (online) l.Aro(Formato.Verde, x0 + pad, yh + (fEq.Height - d) / 2, d);
+        else l.Punto(Formato.Gris, x0 + pad, yh + (fEq.Height - d) / 2, d);
+        l.Texto(q.Nombre, fEq, online || sshFail ? Formato.Texto : Formato.Tenue, x0 + pad + d + l.S(8), yh);
+
+        int der = BotonSsh(l, q, x1 - pad, yh, fEq);
+        string txt = sshFail ? $"SSH sin respuesta · en línea en Tailscale ({Via(q)})"
+            : q.Recursos != null ? $"{Via(q)} · recursos ocultos"
+            : DescribirSinDatos(q);
+        if (!online && q.TieneAgentes && q.Lectura is long le) txt += $" · cuentas leídas {PanelEquipos.Texto.Hace(le, Ahora)}";
+        int xNom = x0 + pad + d + l.S(8) + l.Ancho(q.Nombre, fEq) + l.S(10);
+        l.Texto(txt, fP, sshFail ? Formato.Naranja : Formato.Tenue, der, yh + (fEq.Height - fP.Height) / 2,
+            Math.Max(l.S(30), der - xNom), derecha: true, corta: true);
+        if (hCuotas > 0) FilasCuota(l, q, x0 + pad, x1 - pad, y0 + hCab);
+        l.FondoTexto = Formato.Fondo;
+        return h;
+    }
+
+    static string Via(Equipo q)
+    {
+        if (q.Tailscale?.Propio == true || q.Acceso == "local") return "Este equipo";
+        var ts = q.Tailscale;
+        if (ts == null) return "SSH";
+        if (!string.IsNullOrEmpty(ts.Direccion))
+            return Formato.EsPrivada(ts.Direccion.Split(':')[0]) ? "Directa (LAN)" : "Directa";
+        return string.IsNullOrEmpty(ts.Rele) ? "Tailscale" : $"Por relé ({ts.Rele})";
+    }
+
+    string DescribirSinDatos(Equipo q)
+    {
+        var ts = q.Tailscale;
+        bool online = ts?.Online == true;
+        if (!online && ts == null)
+            return q.Acceso == "sin acceso" ? "Sin acceso" : q.Sonda == "fallo" ? "No responde por SSH" : "No responde";
+        if (!online)
+            return ts?.VistoEpoch is long v ? $"Desconectado · visto {PanelEquipos.Texto.Hace(v, Ahora)}" : "Desconectado";
+        return q.Acceso == "sin acceso" ? $"Solo red ({Via(q)})" : $"Conectado · {Via(q)} · no responde";
+    }
+
+    /// Pestaña «Red / Tailscale»: tabla con boton para copiar la IP.
+    int TablaRed(Lienzo l, List<Equipo> eqs, int izq, int der, int y)
+    {
+        int w = der - izq;
+        int[] xs = { izq + l.S(10), izq + (int)(w * 0.20), izq + (int)(w * 0.37), izq + (int)(w * 0.56), izq + (int)(w * 0.74), der - l.S(10) };
+        string[] hdr = { "EQUIPO", "ESTADO", "IP TAILSCALE", "CONEXIÓN", "EXIT NODE", "ENCENDIDO" };
+        Font fN = l.F("normal"), fMi = l.F("micro"), fF = l.F("fuerte"), fP = l.F("peq"), fNp = l.F("numpeq");
+        int hRow = fN.Height + l.S(14);
+        int hTotal = fMi.Height + l.S(14) + eqs.Count * hRow;
+        l.RedondeadoConBorde(Formato.Tarjeta, Formato.Linea, new Rectangle(izq, y, w, hTotal), l.S(10));
+        l.FondoTexto = Formato.Tarjeta;
+        int yr = y + l.S(8);
+        for (int i = 0; i < hdr.Length; i++)
+            l.Texto(hdr[i], fMi, Formato.Tenue, xs[i], yr, derecha: i == 5);
+        yr += fMi.Height + l.S(6);
+
+        foreach (var q in eqs)
+        {
+            l.Linea(Formato.LineaSuave, izq + l.S(8), yr, der - l.S(8), yr);
+            int yt = yr + l.S(7);
+            bool online = Analisis.EnLinea(q);
+            l.Texto(q.Nombre, fF, Formato.Texto, xs[0], yt, xs[1] - xs[0] - l.S(8), corta: true);
+            string est = q.SshFallando ? "SSH fallando" : online ? "Conectado" : "Desconectado";
+            Color estC = q.SshFallando ? Formato.Naranja : online ? Formato.Verde : Formato.Gris;
+            l.Texto(est, fP, estC, xs[1], yt + l.S(1), xs[2] - xs[1] - l.S(8), corta: true);
+
+            string? ip = q.Tailscale?.Ip;
+            if (!string.IsNullOrEmpty(ip))
+            {
+                int wip = l.Ancho(ip, fNp) + l.S(12), hip = fNp.Height + l.S(5);
+                var rip = new Rectangle(xs[2], yt - l.S(1), wip, hip);
+                if (l.Pinta)
+                {
+                    l.RedondeadoConBorde(Formato.Boton, Formato.Borde, rip, l.S(5));
+                    l.FondoTexto = Formato.Boton;
+                    l.Texto(ip, fNp, Formato.Texto, rip.X + l.S(6), rip.Y + l.S(2));
+                    l.FondoTexto = Formato.Tarjeta;
+                }
+                string ipCopia = ip;
+                l.Clic(rip, () => HacerCopia(ipCopia));
+            }
+            else l.Texto("—", fP, Formato.Gris, xs[2], yt + l.S(1));
+
+            l.Texto(online ? Via(q) : "—", fP, Formato.Tenue, xs[3], yt + l.S(1), xs[4] - xs[3] - l.S(8), corta: true);
+            l.Texto(q.Recursos?.Salida ?? "—", fP, Formato.Tenue, xs[4], yt + l.S(1), xs[5] - xs[4] - l.S(70), corta: true);
+            l.Texto(q.Recursos?.EncendidoS is long e ? Formato.Duracion(e) : "—", fNp, Formato.Tenue, xs[5], yt + l.S(1), derecha: true);
+            yr += hRow;
+        }
+        l.FondoTexto = Formato.Fondo;
+        return y + hTotal;
+    }
+}

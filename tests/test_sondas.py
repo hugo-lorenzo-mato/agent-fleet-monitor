@@ -1,0 +1,336 @@
+"""Pruebas de las sondas: cuota.sh (jq de Codex y subagentes de Claude),
+recolector.sh (LAN sin Tailscale, campos vacios, cache de desconectados,
+reinicio cumplido) y consulta.py (ventana de 5 h, antiguedad y null guard).
+
+No tocan Windows ni la red: Tailscale, PowerShell y SSH se sustituyen por
+ejecutables falsos y HOME apunta a una carpeta temporal.
+Ejecutar: python3 -m unittest discover -s tests -v
+"""
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import time
+import unittest
+from unittest import mock
+
+RAIZ = Path(__file__).resolve().parent.parent
+AHORA = int(time.time())
+
+
+def cargar_consulta():
+    spec = importlib.util.spec_from_file_location("consulta", RAIZ / "consulta.py")
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+def ejecutable(ruta, contenido):
+    ruta.write_text(textwrap.dedent(contenido))
+    ruta.chmod(0o755)
+    return ruta
+
+
+def iso(epoch, desfase_horas=0):
+    """Fecha ISO con desfase (+02:00, -05:00) para el mismo instante."""
+    import datetime as dt
+    zona = dt.timezone(dt.timedelta(hours=desfase_horas))
+    return dt.datetime.fromtimestamp(epoch, zona).isoformat()
+
+
+# ---------------------------------------------------------------------------
+# cuota.sh
+# ---------------------------------------------------------------------------
+class CuotaSh(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="cuota-"))
+        self.addCleanup(shutil.rmtree, self.home, True)
+
+    def ejecutar(self):
+        env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8"}
+        salida = subprocess.run(["bash", str(RAIZ / "cuota.sh")], env=env, capture_output=True,
+                                text=True, timeout=60, check=True).stdout
+        return json.loads(salida)
+
+    def rollout(self, lineas, nombre="rollout-a.jsonl"):
+        carpeta = self.home / ".codex" / "sessions" / "2026" / "12" / "07"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        (carpeta / nombre).write_text("\n".join(lineas) + "\n")
+
+    @staticmethod
+    def evento(ts, *ventanas):
+        rl = {}
+        for clave, (pct, minutos) in zip(("primary", "secondary"), ventanas):
+            rl[clave] = {"used_percent": pct, "window_minutes": minutos, "resets_at": AHORA + 3600}
+        return json.dumps({"timestamp": ts, "payload": {"rate_limits": rl}})
+
+    def test_codex_solo_cinco_horas_no_se_copia_como_semanal(self):
+        self.rollout([self.evento("2026-12-07T12:00:00Z", (91, 300))])
+        cuota = self.ejecutar()["codex"]["cuota"]
+        self.assertIsNone(cuota["pct"], "la ventana de 5 h no debe aparecer como semanal")
+        self.assertEqual(cuota["cinco"]["pct"], 91)
+
+    def test_codex_cada_ventana_por_fecha_parseada(self):
+        # La de .900 es posterior aunque, como texto, «12:00:00Z» > «12:00:00.900Z».
+        self.rollout([
+            self.evento("2026-12-07T12:00:00.900Z", (91, 300)),
+            self.evento("2026-12-07T12:00:00Z", (40, 300), (70, 10080)),
+            self.evento("2026-12-07T13:00:00+02:00", (12, 300)),  # 11:00 Z: mas antiguo
+            '{"timestamp":"2026-12-07T12:00:0',  # linea a medias: no rompe nada
+        ])
+        cuota = self.ejecutar()["codex"]["cuota"]
+        self.assertEqual(cuota["pct"], 70)
+        self.assertEqual(cuota["ventana_min"], 10080)
+        self.assertEqual(cuota["cinco"]["pct"], 91)
+
+    def test_subagentes_claude_finished_con_espacios(self):
+        pid = os.getpid()
+        campos = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()
+        inicio = campos[19]
+        sesiones = self.home / ".claude" / "sessions"
+        sesiones.mkdir(parents=True)
+        (sesiones / f"{pid}.json").write_text(json.dumps(
+            {"pid": pid, "procStart": inicio, "status": "busy", "sessionId": "s1"}))
+        sub = self.home / ".claude" / "projects" / "p" / "s1" / "subagents"
+        sub.mkdir(parents=True)
+        (sub / "a.meta.json").write_text('{"finished": true}')   # con espacio: termino
+        (sub / "a.jsonl").write_text("{}\n")
+        (sub / "b.meta.json").write_text('{"finished": false}')  # sigue trabajando
+        (sub / "b.jsonl").write_text("{}\n")
+        sesiones_leidas = self.ejecutar()["sesiones"]
+        self.assertEqual(sesiones_leidas["claude"], 1)
+        self.assertEqual(sesiones_leidas["claude_activas"], 1)
+        self.assertEqual(sesiones_leidas["claude_agentes"], 1)
+
+
+# ---------------------------------------------------------------------------
+# recolector.sh
+# ---------------------------------------------------------------------------
+RECURSOS = {"cpu": 12, "ram_tot": 32.0, "ram_libre": 20.0, "disco_tot": 1000, "disco_libre": 500,
+            "encendido_s": 3600, "disco_activo": 3, "gpu": None, "salida": None, "ubuntu": True}
+
+
+def ubuntu(correo_claude="persona@example.com", semanal=None, cinco=None, codex=None, leido=AHORA):
+    return {
+        "leido": leido,
+        "claude": {"email": correo_claude, "plan": "Max", "vivo": None,
+                   "copia": {"at": leido - 60, "ok": True, "semanal": semanal, "cinco": cinco, "modelos": []}},
+        "codex": {"email": "codex@example.com", "plan": "plus", "cuota": codex},
+        "sesiones": {"claude": 1, "claude_activas": 1, "claude_agentes": 0,
+                     "codex": 0, "codex_activas": 0, "codex_agentes": 0},
+    }
+
+
+class Recolector(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="recolector-"))
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.falso = self.base / "falso"
+        self.falso.mkdir()
+        self.estado = self.base / "estado"
+        self.estado.mkdir()
+        self.home = self.base / "home"
+        self.home.mkdir()
+        # SSH falso: <host>.res para la sonda de Windows, <host>.ubu para WSL.
+        ejecutable(self.falso / "ssh", f"""\
+            #!/usr/bin/env bash
+            dir="{self.falso}"
+            while [ "$1" = "-o" ]; do shift 2; done
+            host=$1; shift
+            orden="$*"
+            echo "$host|$orden" >>"$dir/ssh.log"
+            entrada=$(cat)
+            case "$orden" in
+              powershell*) printf '%s\\n' "$entrada" | head -1 >"$dir/$host.ps-cabecera"
+                           [ -f "$dir/$host.res" ] && cat "$dir/$host.res" || exit 255 ;;
+              wsl.exe*)    [ -f "$dir/$host.ubu" ] && cat "$dir/$host.ubu" || exit 255 ;;
+            esac
+            """)
+        ejecutable(self.falso / "powershell", f"""\
+            #!/usr/bin/env bash
+            cat >/dev/null
+            cat "{self.falso}/local.res" 2>/dev/null
+            """)
+        ejecutable(self.falso / "cuota", f"""\
+            #!/usr/bin/env bash
+            cat "{self.falso}/local.ubu" 2>/dev/null
+            """)
+        self.ts_exe = self.base / "no-existe-tailscale.exe"
+
+    def con_tailscale(self, estado):
+        self.ts_exe = ejecutable(self.falso / "tailscale", f"""\
+            #!/usr/bin/env bash
+            cat <<'JSON'
+            {json.dumps(estado)}
+            JSON
+            """)
+
+    def equipos(self, lista):
+        ruta = self.base / "equipos.json"
+        ruta.write_text(json.dumps(lista, ensure_ascii=False))
+        return ruta
+
+    def poner(self, host, res=None, ubu=None):
+        if res is not None:
+            (self.falso / f"{host}.res").write_text(res if isinstance(res, str) else json.dumps(res))
+        if ubu is not None:
+            (self.falso / f"{host}.ubu").write_text(json.dumps(ubu))
+
+    def ejecutar(self, equipos):
+        env = {
+            "HOME": str(self.home), "PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8",
+            "PANEL_EQUIPOS": str(self.equipos(equipos)), "PANEL_STATE": str(self.estado),
+            "PANEL_TS_EXE": str(self.ts_exe), "PANEL_PS_EXE": str(self.falso / "powershell"),
+            "PANEL_SSH": str(self.falso / "ssh"), "PANEL_CUOTA_SH": str(self.falso / "cuota"),
+            "PANEL_PRESUPUESTO": "20",
+        }
+        inicio = time.monotonic()
+        salida = subprocess.run(["bash", str(RAIZ / "recolector.sh")], env=env, capture_output=True,
+                                text=True, timeout=80, check=True).stdout
+        self.assertLess(time.monotonic() - inicio, 70)
+        datos = json.loads(salida)
+        return {q["nombre"]: q for q in datos["equipos"]}, datos
+
+    def ssh_log(self):
+        log = self.falso / "ssh.log"
+        return log.read_text() if log.exists() else ""
+
+    def test_lan_sin_tailscale_intenta_ssh(self):
+        self.poner("sobremesa", RECURSOS, ubuntu())
+        eqs, _ = self.ejecutar([{"nombre": "Sobremesa", "tailscale": "sobremesa", "ssh": "sobremesa"}])
+        q = eqs["Sobremesa"]
+        self.assertEqual(q["sonda"], "ok")
+        self.assertIsNone(q["tailscale"])
+        self.assertEqual(q["recursos"]["cpu"], 12)
+        self.assertEqual(q["claude"]["email"], "persona@example.com")
+        self.assertTrue(q["lectura_actual"])
+
+    def test_tailscale_sin_peers_tambien_intenta_ssh(self):
+        self.con_tailscale({})
+        self.poner("sobremesa", RECURSOS, ubuntu())
+        eqs, _ = self.ejecutar([{"nombre": "Sobremesa", "tailscale": "sobremesa", "ssh": "sobremesa"}])
+        self.assertEqual(eqs["Sobremesa"]["sonda"], "ok")
+
+    def test_campo_tailscale_vacio_no_desplaza_ssh_y_nombre_con_barra(self):
+        self.poner("remoto", RECURSOS, ubuntu())
+        eqs, _ = self.ejecutar([{"nombre": "Equipo/Dos", "tailscale": "", "ssh": "remoto"}])
+        q = eqs["Equipo/Dos"]
+        self.assertEqual(q["ssh_alias"], "remoto")
+        self.assertEqual(q["acceso"], "ssh")
+        self.assertEqual(q["sonda"], "ok")
+        self.assertIn("remoto|powershell", self.ssh_log())
+
+    def test_desconectado_conserva_cache_y_no_se_intenta(self):
+        self.con_tailscale({"Self": {"HostName": "principal"},
+                            "Peer": {"k": {"HostName": "portatil", "Online": False, "TailscaleIPs": ["100.64.0.9"]}}})
+        cache = ubuntu(leido=AHORA - 7200, semanal={"pct": 40, "reset": AHORA + 86400})
+        (self.estado / "ubuntu-Portatil.json").write_text(json.dumps(cache))
+        eqs, _ = self.ejecutar([{"nombre": "Portatil", "tailscale": "portatil", "ssh": "portatil"}])
+        q = eqs["Portatil"]
+        self.assertEqual(q["sonda"], "omitida")
+        self.assertIsNone(q["recursos"])
+        self.assertFalse(q["lectura_actual"])
+        self.assertFalse(q["tailscale"]["online"])
+        self.assertEqual(q["claude"]["email"], "persona@example.com")
+        self.assertEqual(q["claude"]["semanal"]["pct"], 40)
+        self.assertEqual(q["lectura"], AHORA - 7200)
+        self.assertEqual(self.ssh_log(), "")
+
+    def test_reinicio_cumplido_conserva_dato_y_admite_desfases(self):
+        pasado = AHORA - 7200
+        futuro = AHORA + 5 * 3600
+        self.poner("sobremesa", RECURSOS, ubuntu(semanal={"pct": 92, "reset": iso(pasado, 2)},
+                                                 cinco={"pct": 30, "reset": iso(futuro, -5)}))
+        eqs, _ = self.ejecutar([{"nombre": "Sobremesa", "tailscale": "", "ssh": "sobremesa"}])
+        semanal = eqs["Sobremesa"]["claude"]["semanal"]
+        self.assertEqual(semanal["pct"], 92, "no se fabrica un 0 %")
+        self.assertEqual(semanal["reset"], pasado)
+        self.assertTrue(semanal["reinicio_cumplido"])
+        cinco = eqs["Sobremesa"]["claude"]["cinco"]
+        self.assertEqual(cinco["reset"], futuro)
+        self.assertNotIn("reinicio_cumplido", cinco)
+
+    def test_sonda_vacia_no_pasa_por_sana(self):
+        self.poner("sobremesa", "{}")
+        eqs, _ = self.ejecutar([{"nombre": "Sobremesa", "tailscale": "", "ssh": "sobremesa"}])
+        self.assertIsNone(eqs["Sobremesa"]["recursos"])
+        self.assertEqual(eqs["Sobremesa"]["sonda"], "fallo")
+
+    def test_correos_se_agrupan_sin_distinguir_mayusculas(self):
+        self.poner("uno", RECURSOS, ubuntu(correo_claude="Persona@Example.com",
+                                           semanal={"pct": 10, "reset": AHORA + 86400}, leido=AHORA - 600))
+        self.poner("dos", RECURSOS, ubuntu(correo_claude="persona@example.com",
+                                           semanal={"pct": 55, "reset": AHORA + 86400}, leido=AHORA))
+        eqs, _ = self.ejecutar([{"nombre": "Uno", "tailscale": "", "ssh": "uno"},
+                                {"nombre": "Dos", "tailscale": "", "ssh": "dos"}])
+        self.assertEqual(eqs["Uno"]["claude"]["semanal"]["pct"], 55)
+        self.assertEqual(eqs["Dos"]["claude"]["semanal"]["pct"], 55)
+
+    def test_distro_configurable(self):
+        self.poner("sobremesa", RECURSOS, ubuntu())
+        self.ejecutar([{"nombre": "Sobremesa", "tailscale": "", "ssh": "sobremesa", "distro": "Ubuntu-24.04"}])
+        self.assertIn("wsl.exe -d Ubuntu-24.04 ", self.ssh_log())
+        cabecera = (self.falso / "sobremesa.ps-cabecera").read_text().strip()
+        self.assertEqual(cabecera, "$Distro = 'Ubuntu-24.04'")
+
+    def test_cache_antigua_de_codex_con_cinco_horas_como_semanal(self):
+        codex = {"at": AHORA - 60, "pct": 91, "reset": AHORA + 3600, "ventana_min": 300,
+                 "cinco": {"at": AHORA - 60, "pct": 91, "reset": AHORA + 3600, "ventana_min": 300}}
+        self.poner("sobremesa", RECURSOS, ubuntu(codex=codex))
+        eqs, _ = self.ejecutar([{"nombre": "Sobremesa", "tailscale": "", "ssh": "sobremesa"}])
+        self.assertIsNone(eqs["Sobremesa"]["codex"]["semanal"])
+        self.assertEqual(eqs["Sobremesa"]["codex"]["cinco"]["pct"], 91)
+
+    def test_equipo_local(self):
+        self.poner("local", RECURSOS, ubuntu())
+        eqs, _ = self.ejecutar([{"nombre": "Principal", "tailscale": "", "ssh": "local"},
+                                {"nombre": "Movil", "tailscale": "movil", "ssh": None}])
+        self.assertEqual(eqs["Principal"]["acceso"], "local")
+        self.assertEqual(eqs["Principal"]["sonda"], "ok")
+        self.assertEqual(eqs["Movil"]["acceso"], "sin acceso")
+        self.assertEqual(eqs["Movil"]["sonda"], "omitida")
+
+
+# ---------------------------------------------------------------------------
+# consulta.py
+# ---------------------------------------------------------------------------
+class Consulta(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.c = cargar_consulta()
+
+    def test_cinco_horas_manda_si_es_mayor(self):
+        servicio = {"semanal": {"pct": 20, "at": AHORA}, "cinco": {"pct": 91, "at": AHORA}}
+        self.assertEqual(self.c.quota(servicio, "claude", AHORA), "91% 5h")
+        self.assertEqual(self.c.quota(servicio, "codex", AHORA), "91% 5h")
+
+    def test_antiguedad_igual_en_todas_las_fuentes(self):
+        servicio = {"semanal": {"pct": 91, "at": AHORA - 79 * 60, "fuente": "registro"}, "cinco": None}
+        self.assertEqual(self.c.quota(servicio, "codex", AHORA), "~91%")
+
+    def test_reinicio_cumplido(self):
+        servicio = {"semanal": {"pct": 95, "at": AHORA - 7200, "reset": AHORA - 60, "reinicio_cumplido": True}}
+        self.assertEqual(self.c.quota(servicio, "claude", AHORA), "↺")
+        mixto = {"semanal": {"pct": 95, "at": AHORA, "reset": AHORA - 60}, "cinco": {"pct": 30, "at": AHORA}}
+        self.assertEqual(self.c.quota(mixto, "claude", AHORA), "30% 5h")
+
+    def test_cloud_status_tolera_tareas_null(self):
+        respuesta = mock.Mock(stdout=json.dumps({"tasks": [None, {"status": "completed"}], "cursor": None}))
+        with mock.patch.object(self.c.subprocess, "run", return_value=respuesta):
+            texto = self.c.cloud_status()
+        self.assertIn("2 tareas visibles", texto)
+        self.assertIn("1 completadas", texto)
+
+    def test_filas_toleran_campos_ausentes(self):
+        snapshot = {"generado": AHORA, "equipos": [{"nombre": "Movil", "recursos": None, "tailscale": None}]}
+        filas = self.c.rows_for(snapshot)
+        self.assertEqual(filas[0][0], "Movil")
+
+
+if __name__ == "__main__":
+    unittest.main()

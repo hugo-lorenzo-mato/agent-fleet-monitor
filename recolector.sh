@@ -2,136 +2,239 @@
 # Agent Fleet Monitor - recolector. Se ejecuta en el Ubuntu principal (lo lanza
 # la utilidad de la bandeja de Windows cada 60 s) y escribe en stdout UN JSON con
 # el estado de todos los equipos de equipos.json:
-#   - Tailscale (vista de este equipo): conectado, IP, conexion directa / rele.
-#   - Windows de cada equipo (recursos.ps1): CPU, RAM, GPU, disco, red, nodo de salida,
-#     si su Ubuntu esta en marcha.
+#   - Tailscale (vista de este equipo), si esta instalado: conectado, IP,
+#     conexion directa / rele. Es OPCIONAL: sin Tailscale se intenta el SSH de
+#     cada equipo igualmente (uso por LAN).
+#   - Windows de cada equipo (recursos.ps1): CPU, RAM, GPU, disco, red, nodo de
+#     salida, si su distro de WSL esta en marcha.
 #   - Ubuntu de cada equipo (cuota.sh), SOLO si ya esta en marcha (no se
 #     despierta WSL): cuentas, cuotas y sesiones de Claude y Codex.
-# Las cuotas se unen por CUENTA: cada equipo muestra el dato mas reciente de
-# su cuenta, venga de el o de otro equipo que la comparta.
-# Si un Ubuntu esta apagado se reutiliza su ultima lectura (con su hora).
+# Las cuotas se unen por CUENTA (correo sin distinguir mayusculas): cada equipo
+# muestra el dato mas reciente de su cuenta, venga de el o de otro equipo que
+# la comparta. Si un Ubuntu esta apagado o el equipo esta desconectado se
+# reutiliza su ultima lectura (con su hora), para que no pierda sus cuentas.
+#
+# Presupuesto de tiempo: todo el recolector termina en < 70 s (los clientes
+# cortan a 85 s en consulta.py y a 90 s en la bandeja).
+#
+# Variables opcionales (pruebas o instalaciones distintas):
+#   PANEL_EQUIPOS, PANEL_STATE, PANEL_TS_EXE, PANEL_PS_EXE, PANEL_SSH,
+#   PANEL_CUOTA_SH, PANEL_PRESUPUESTO (segundos para las sondas, por defecto 55).
 
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-STATE="$HOME/.cache/panel-equipos"
+EQUIPOS="${PANEL_EQUIPOS:-$DIR/equipos.json}"
+STATE="${PANEL_STATE:-$HOME/.cache/panel-equipos}"
+TS_EXE="${PANEL_TS_EXE:-/mnt/c/Program Files/Tailscale/tailscale.exe}"
+PS_EXE="${PANEL_PS_EXE:-/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe}"
+SSH_BIN="${PANEL_SSH:-ssh}"
+CUOTA_SH="${PANEL_CUOTA_SH:-$DIR/cuota.sh}"
+RECURSOS_PS1="$DIR/recursos.ps1"
 mkdir -p "$STATE"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 NOW=$(date +%s)
-TS_EXE="/mnt/c/Program Files/Tailscale/tailscale.exe"
-PS_EXE="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
-SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+LIMITE=$((NOW + ${PANEL_PRESUPUESTO:-55}))
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 # La sonda va por stdin: como -EncodedCommand superaria el limite de ~8 KB de
 # la linea de ordenes de Windows. Solo se codifica este arranque minimo.
 PS_BOOT=$(printf '%s' '$s=[Console]::In.ReadToEnd(); Invoke-Expression $s' | iconv -t UTF-16LE | base64 -w0)
 
-# 1) Tailscale, visto desde este equipo. Cada equipo se busca por HostName o
-#    por el nombre DNS del tailnet (en Android el HostName es el modelo).
-(cd /mnt/c && timeout 15 "$TS_EXE" status --json 2>/dev/null) >"$TMP/ts.json" || echo '{}' >"$TMP/ts.json"
-jq empty "$TMP/ts.json" 2>/dev/null || echo '{}' >"$TMP/ts.json"
-
-# 2) Cada equipo en paralelo.
 consulta=
 [ "${1:-}" != --consulta ] || consulta=--consulta
-sonda() {  # sonda <nombre> <ssh|local>
-  local n=$1 h=$2 f="$TMP/$1" copia
-  if [ "$h" = "local" ]; then
-    (cd /mnt/c && timeout 30 "$PS_EXE" -NoProfile -NonInteractive -EncodedCommand "$PS_BOOT" <"$DIR/recursos.ps1" 2>/dev/null) | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
-    timeout 30 bash "$DIR/cuota.sh" "$consulta" >"$f.ubu" 2>/dev/null
+
+# Segundos que se pueden gastar en un paso: como mucho $1 y nunca pasado el limite global.
+restante() {
+  local r=$((LIMITE - $(date +%s)))
+  [ "$r" -gt "$1" ] && r=$1
+  [ "$r" -lt 1 ] && r=1
+  echo "$r"
+}
+
+# Un fichero de sonda solo vale si es UN objeto JSON con contenido ({} o null no).
+objeto_valido() {
+  [ -s "$1" ] && jq -e 'type == "object" and length > 0' "$1" >/dev/null 2>&1
+}
+
+# Desde /mnt/c para que los .exe de Windows no se quejen de la ruta UNC.
+en_windows() { (cd /mnt/c 2>/dev/null || true; "$@"); }
+
+leer_tailscale() {  # leer_tailscale <destino> <segundos>
+  if [ -e "$TS_EXE" ]; then
+    en_windows timeout "$2" "$TS_EXE" status --json >"$1" 2>/dev/null || :
+  fi
+  objeto_valido "$1" || echo '{}' >"$1"
+}
+
+# 1) Tailscale, visto desde este equipo. Cada equipo se busca por HostName o
+#    por el nombre DNS del tailnet (en Android el HostName es el modelo).
+leer_tailscale "$TMP/ts.json" 8
+
+# Lista de equipos: un registro por linea con separador \x1f (no colapsa campos
+# vacios, al contrario que IFS=$'\t'). Campos: indice, nombre, tailscale, ssh, distro.
+jq -r '.[] | [.nombre, (.tailscale // ""), (.ssh // "null"), (.distro // "Ubuntu")]
+       | map(tostring | gsub("[\u001f\n\r]"; " ")) | join("\u001f")' "$EQUIPOS" \
+  | awk '{ printf "%d%c%s\n", NR, 31, $0 }' >"$TMP/lista"
+
+# Estado de Tailscale de un equipo: propio, online, offline o desconocido
+# (sin Tailscale o sin ese peer: entonces se intenta igualmente por SSH).
+estado_tailscale() {
+  [ -n "$1" ] || { echo desconocido; return; }
+  jq -r --arg t "$1" '
+    def es: (.HostName // "") == $t or (((.DNSName // "") | split(".")[0]) == $t);
+    if (.Self // {} | es) then "propio"
+    else ([.Peer // {} | .[]? | select(es)] | first) as $p
+      | if $p == null then "desconocido" elif ($p.Online // false) then "online" else "offline" end
+    end' "$TMP/ts.json" 2>/dev/null || echo desconocido
+}
+
+guardar_o_restaurar() {  # <prefijo tmp> <nombre saneado>
+  local f=$1 safe=$2 copia cache="$STATE/ubuntu-$2.json"
+  if objeto_valido "$f.ubu"; then
+    touch "$f.fresco"
+    if copia=$(mktemp "$STATE/ubuntu-$safe.XXXXXXXX"); then
+      cp "$f.ubu" "$copia" && mv -f "$copia" "$cache"
+      rm -f "$copia"
+    fi
+  elif objeto_valido "$cache"; then
+    cp "$cache" "$f.ubu"
   else
-    timeout 35 ssh "${SSH_OPTS[@]}" "$h" "powershell -NoProfile -NonInteractive -EncodedCommand $PS_BOOT" <"$DIR/recursos.ps1" 2>/dev/null \
+    : >"$f.ubu"
+  fi
+}
+
+# Sonda de Windows con la distro como variable previa (recursos.ps1 la lee).
+script_ps() { printf "\$Distro = '%s'\n" "$1"; cat "$RECURSOS_PS1"; }
+
+# 2) Cada equipo en paralelo.
+sonda() {  # sonda <prefijo tmp> <ssh|local> <distro>
+  local f=$1 h=$2 distro=$3
+  touch "$f.intentado"
+  if [ "$h" = "local" ]; then
+    script_ps "$distro" | en_windows timeout "$(restante 25)" "$PS_EXE" -NoProfile -NonInteractive -EncodedCommand "$PS_BOOT" 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
-    if [ "$(jq -r '.ubuntu' "$f.res" 2>/dev/null)" = "true" ]; then
-      timeout 35 ssh "${SSH_OPTS[@]}" "$h" "wsl.exe -d Ubuntu --exec bash -s -- $consulta" <"$DIR/cuota.sh" 2>/dev/null \
+    timeout "$(restante 25)" bash "$CUOTA_SH" ${consulta:+"$consulta"} 2>/dev/null | grep '^{' | tail -1 >"$f.ubu"
+  else
+    script_ps "$distro" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "powershell -NoProfile -NonInteractive -EncodedCommand $PS_BOOT" 2>/dev/null \
+      | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
+    if objeto_valido "$f.res" && [ "$(jq -r '.ubuntu' "$f.res" 2>/dev/null)" = "true" ]; then
+      timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "wsl.exe -d $distro --exec bash -s -- $consulta" <"$CUOTA_SH" 2>/dev/null \
         | tr -d '\r' | grep '^{' | tail -1 >"$f.ubu"
     fi
   fi
-  # Ultima lectura de Ubuntu buena: se guarda; si no hay nueva, se reutiliza.
-  local safe=${n//[^A-Za-z0-9_-]/_}
-  if [ -s "$f.ubu" ] && jq empty "$f.ubu" 2>/dev/null; then
-    touch "$f.fresco"
-    if copia=$(mktemp "$STATE/ubuntu-$safe.XXXXXXXX"); then
-      cp "$f.ubu" "$copia" && mv -f "$copia" "$STATE/ubuntu-$safe.json"
-      rm -f "$copia"
-    fi
-  elif [ -s "$STATE/ubuntu-$safe.json" ]; then
-    cp "$STATE/ubuntu-$safe.json" "$f.ubu"
-  fi
-  jq empty "$f.res" 2>/dev/null || : >"$f.res"
+  objeto_valido "$f.res" || : >"$f.res"
 }
 
 pids=()
-while IFS=$'\t' read -r nombre tsname ssh; do
-  [ "$ssh" = "null" ] && continue
-  # Solo se intenta si Tailscale lo ve conectado (o es este equipo).
-  online=$(jq -r --arg t "$tsname" '
-    if ((.Self.HostName // "") == $t or ((.Self.DNSName // "") | split(".")[0]) == $t) then "true"
-    else ([.Peer[]? | select(.HostName == $t or ((.DNSName // "") | split(".")[0]) == $t) | .Online] | first // false | tostring) end' "$TMP/ts.json")
-  [ "$online" = "true" ] || [ "$ssh" = "local" ] || continue
-  sonda "$nombre" "$ssh" & pids+=($!)
-done < <(jq -r '.[] | [.nombre, .tailscale, (.ssh // "null")] | @tsv' "$DIR/equipos.json")
+while IFS=$'\x1f' read -r i nombre tsname ssh distro; do
+  safe=${nombre//[^A-Za-z0-9_-]/_}
+  distro=${distro//[^A-Za-z0-9._-]/}
+  [ -n "$distro" ] || distro=Ubuntu
+  f="$TMP/$i"
+  : >"$f.res"; : >"$f.ubu"
+  if [ "$ssh" = "null" ]; then
+    continue  # sin acceso: solo red
+  fi
+  red=$(estado_tailscale "$tsname")
+  if [ "$red" = "offline" ] && [ "$ssh" != "local" ]; then
+    # Desconectado segun Tailscale: no se intenta, pero conserva su ultima lectura.
+    guardar_o_restaurar "$f" "$safe"
+    continue
+  fi
+  { sonda "$f" "$ssh" "$distro"; guardar_o_restaurar "$f" "$safe"; } & pids+=($!)
+done <"$TMP/lista"
 for p in "${pids[@]}"; do wait "$p"; done
 
 # Tras hablar con los equipos, Tailscale ya sabe si la conexion es directa o
-# por rele: se vuelve a leer para ese detalle.
-(cd /mnt/c && timeout 15 "$TS_EXE" status --json 2>/dev/null) >"$TMP/ts2.json"
-jq empty "$TMP/ts2.json" 2>/dev/null && [ -s "$TMP/ts2.json" ] && mv "$TMP/ts2.json" "$TMP/ts.json"
+# por rele: se vuelve a leer para ese detalle (solo si queda tiempo).
+if [ $((LIMITE + 8 - $(date +%s))) -ge 5 ]; then
+  leer_tailscale "$TMP/ts2.json" "$(restante 5)"
+  [ "$(jq 'length' "$TMP/ts2.json" 2>/dev/null)" != "0" ] && mv "$TMP/ts2.json" "$TMP/ts.json"
+fi
 
 # 3) Union: un objeto por equipo + cuotas resueltas por cuenta.
 {
   printf '{"now":%s,"equipos":[' "$NOW"
   first=1
-  while IFS=$'\t' read -r nombre tsname ssh; do
-    f="$TMP/$nombre"
+  while IFS=$'\x1f' read -r i nombre tsname ssh distro; do
+    f="$TMP/$i"
     res=$(cat "$f.res" 2>/dev/null); [ -n "$res" ] || res=null
     ubu=$(cat "$f.ubu" 2>/dev/null); [ -n "$ubu" ] || ubu=null
     fresco=false; [ ! -f "$f.fresco" ] || fresco=true
+    if [ "$res" != null ]; then sonda=ok
+    elif [ -f "$f.intentado" ]; then sonda=fallo
+    else sonda=omitida; fi
     [ -z "$first" ] && printf ','; first=""
-    jq -n -c --arg n "$nombre" --arg t "$tsname" --arg s "$ssh" \
+    jq -n -c --arg n "$nombre" --arg t "$tsname" --arg s "$ssh" --arg d "${distro:-Ubuntu}" --arg sonda "$sonda" \
       --argjson res "$res" --argjson ubu "$ubu" --argjson fresco "$fresco" --slurpfile ts "$TMP/ts.json" '
       ($ts[0] // {}) as $T
-      | (if (($T.Self.HostName // "") == $t or (($T.Self.DNSName // "") | split(".")[0]) == $t) then ($T.Self + {propio: true})
-         else ([$T.Peer[]? | select(.HostName == $t or ((.DNSName // "") | split(".")[0]) == $t)] | first // null) end) as $p
+      | def es: $t != "" and ((.HostName // "") == $t or (((.DNSName // "") | split(".")[0]) == $t));
+        (if ($T.Self // {} | es) then ($T.Self + {propio: true})
+         else ([$T.Peer // {} | .[]? | select(es)] | first // null) end) as $p
       | {nombre: $n, acceso: (if $s == "null" then "sin acceso" elif $s == "local" then "local" else "ssh" end),
          ssh_alias: (if $s == "null" or $s == "local" then null else $s end),
+         distro: $d, sonda: $sonda,
          tailscale: (if $p == null then null else
            {online: ($p.online // $p.Online // false), propio: ($p.propio // false),
             ip: ($p.TailscaleIPs[0] // null), direccion: ($p.CurAddr // ""), rele: ($p.Relay // ""),
             visto: ($p.LastSeen // null)} end),
          recursos: $res, ubuntu: $ubu, fresco: $fresco}'
-  done < <(jq -r '.[] | [.nombre, .tailscale, (.ssh // "null")] | @tsv' "$DIR/equipos.json")
+  done <"$TMP/lista"
   printf ']}'
 } | jq -c '
   .now as $now
-  | def iso: if . == null then null elif type == "number" then .
-             else (sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | try fromdateiso8601 catch null) end;
+  # Fecha ISO (Z, +02:00, -05:00, con o sin fraccion) o epoch (s o ms) -> epoch en s.
+  | def iso:
+      if . == null then null
+      elif type == "number" then (if . > 100000000000 then (. / 1000 | floor) else . end)
+      elif type == "string" then
+        ((capture("^(?<b>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})?$")) // null) as $m
+        | if $m == null then null else
+            (($m.b + "Z") | fromdateiso8601) as $t
+            | ($m.z // "Z") as $z
+            | if $z == "Z" then $t else
+                ($z[1:] | gsub(":"; "")) as $hm
+                | (($hm[0:2] | tonumber) * 3600 + ($hm[2:4] | tonumber) * 60) as $off
+                | if ($z | startswith("-")) then $t + $off else $t - $off end
+              end
+          end
+      else null end;
+    # Reinicio previsto ya pasado: se CONSERVAN el porcentaje y la fecha originales
+    # y se marca; el cliente decide como mostrarlo (pendiente de lectura nueva).
     def resolve: if . == null then null
-                 elif (.reset != null and .reset <= $now) then . + {pct: 0, reset: null, reiniciado: true}
+                 elif (.reset != null and .reset <= $now) then . + {reinicio_cumplido: true}
                  else . end;
-    def freshest: map(select(. != null and .pct != null and .at != null)) | max_by(.at) // null;
+    # La lectura mas reciente; se descartan horas en el futuro (relojes desfasados).
+    def freshest: map(select(. != null and .pct != null and .at != null and .at <= $now + 300)) | max_by(.at) // null;
+    def correo: if type == "string" then ascii_downcase else null end;
     .equipos as $E
   # Candidatos de Claude por cuenta (vivo de la barra y copia de /usage).
-  | ([ $E[] | .ubuntu // empty | .claude as $c | select($c.email != null)
-       | {email: $c.email,
-          semanal: [ (if ($c.vivo.cuenta // null) == $c.email and $c.vivo.semanal != null
-                      then {pct: $c.vivo.semanal.usado, reset: $c.vivo.semanal.reinicio, at: $c.vivo.observado, fuente: "vivo"} else null end),
+  | ([ $E[] | .ubuntu // empty | .claude as $c | select(($c.email | correo) != null)
+       | ($c.email | correo) as $mail
+       | (($c.vivo.cuenta // null | correo) == $mail) as $vivoOk
+       | {email: $mail,
+          semanal: [ (if $vivoOk and $c.vivo.semanal != null
+                      then {pct: $c.vivo.semanal.usado, reset: ($c.vivo.semanal.reinicio | iso), at: ($c.vivo.observado | iso), fuente: "vivo"} else null end),
                      (if ($c.copia.ok // false) and $c.copia.semanal != null
-                      then {pct: $c.copia.semanal.pct, reset: ($c.copia.semanal.reset | iso), at: $c.copia.at, fuente: "copia"} else null end) ],
-          cinco:   [ (if ($c.vivo.cuenta // null) == $c.email and $c.vivo.cinco_horas != null
-                      then {pct: $c.vivo.cinco_horas.usado, reset: $c.vivo.cinco_horas.reinicio, at: $c.vivo.observado, fuente: "vivo"} else null end),
+                      then {pct: $c.copia.semanal.pct, reset: ($c.copia.semanal.reset | iso), at: ($c.copia.at | iso), fuente: "copia"} else null end) ],
+          cinco:   [ (if $vivoOk and $c.vivo.cinco_horas != null
+                      then {pct: $c.vivo.cinco_horas.usado, reset: ($c.vivo.cinco_horas.reinicio | iso), at: ($c.vivo.observado | iso), fuente: "vivo"} else null end),
                      (if ($c.copia.ok // false) and $c.copia.cinco != null
-                      then {pct: $c.copia.cinco.pct, reset: ($c.copia.cinco.reset | iso), at: $c.copia.at, fuente: "copia"} else null end) ],
-          modelos: (if ($c.copia.ok // false) then [ $c.copia.modelos[]? | {nombre, pct, reset: (.reset | iso), at: $c.copia.at} ] else [] end)} ]
+                      then {pct: $c.copia.cinco.pct, reset: ($c.copia.cinco.reset | iso), at: ($c.copia.at | iso), fuente: "copia"} else null end) ],
+          modelos: (if ($c.copia.ok // false) then [ $c.copia.modelos[]? | {nombre, pct, reset: (.reset | iso), at: ($c.copia.at | iso)} ] else [] end)} ]
      | group_by(.email)
      | map({key: .[0].email, value: {
          semanal: ([.[].semanal[]] | freshest | resolve),
          cinco:   ([.[].cinco[]] | freshest | resolve),
-         modelos: ([.[].modelos[]] | group_by(.nombre) | map(freshest | resolve))}})
+         modelos: ([.[].modelos[]] | group_by(.nombre) | map(freshest | resolve) | map(select(. != null)))}})
      | from_entries) as $CL
-  # Codex por cuenta (semanal y 5 h).
-  | ([ $E[] | .ubuntu // empty | .codex as $x | select($x.email != null and $x.cuota != null)
-       | {email: $x.email,
-          semanal: ($x.cuota | del(.cinco) + {fuente: "registro"}),
-          cinco: (if $x.cuota.cinco != null then ($x.cuota.cinco + {fuente: "registro"}) else null end)} ]
+  # Codex por cuenta (semanal y 5 h). La semanal solo si su ventana dura mas de
+  # 5 h (cachés antiguas podian traer la de 5 h duplicada como semanal).
+  | ([ $E[] | .ubuntu // empty | .codex as $x | select(($x.email | correo) != null and ($x.cuota | type) == "object")
+       | {email: ($x.email | correo),
+          semanal: (if (($x.cuota.ventana_min // 10080) > 300) and $x.cuota.pct != null
+                    then ($x.cuota | del(.cinco, .alcanzado, .plan) | .reset |= iso | .at |= iso) + {fuente: "registro"} else null end),
+          cinco: (if ($x.cuota.cinco | type) == "object"
+                  then ($x.cuota.cinco | .reset |= iso | .at |= iso) + {fuente: "registro"} else null end)} ]
      | group_by(.email)
      | map({key: .[0].email, value: {
          semanal: ([.[].semanal] | freshest | resolve),
@@ -139,14 +242,14 @@ jq empty "$TMP/ts2.json" 2>/dev/null && [ -s "$TMP/ts2.json" ] && mv "$TMP/ts2.j
      | from_entries) as $CX
   | {generado: $now,
      equipos: [ $E[] | . as $e
-       | {nombre, acceso, ssh_alias, tailscale, recursos,
-          ubuntu_activo: .recursos.ubuntu,
+       | {nombre, acceso, ssh_alias, distro, sonda, tailscale, recursos,
+          ubuntu_activo: (.recursos.ubuntu // null),
           lectura: (.ubuntu.leido // null),
           lectura_actual: .fresco,
-          tokens_codex_hoy: .ubuntu.tokens_codex_hoy,
-          tmux: .ubuntu.tmux,
+          tokens_codex_hoy: (.ubuntu.tokens_codex_hoy // null),
+          tmux: (.ubuntu.tmux // null),
           sesiones: (.ubuntu.sesiones // null),
-          claude: (if .ubuntu.claude.email == null then null else
-                   {email: .ubuntu.claude.email, plan: .ubuntu.claude.plan} + ($CL[.ubuntu.claude.email] // {}) end),
-          codex:  (if .ubuntu.codex.email == null then null else
-                   {email: .ubuntu.codex.email, plan: .ubuntu.codex.plan} + ($CX[.ubuntu.codex.email] // {semanal: null, cinco: null}) end)} ]}'
+          claude: (if (.ubuntu.claude.email | correo) == null then null else
+                   {email: .ubuntu.claude.email, plan: .ubuntu.claude.plan} + ($CL[.ubuntu.claude.email | correo] // {}) end),
+          codex:  (if (.ubuntu.codex.email | correo) == null then null else
+                   {email: .ubuntu.codex.email, plan: .ubuntu.codex.plan} + ($CX[.ubuntu.codex.email | correo] // {semanal: null, cinco: null}) end)} ]}'

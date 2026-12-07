@@ -2,6 +2,10 @@
 app/bin/
 app/obj/
 app/out/
+app/**/bin/
+app/**/obj/
+app/**/TestResults/
+__pycache__/
 # Capturas e icono (los del README si se suben)
 *.png
 !docs/capturas/*.png

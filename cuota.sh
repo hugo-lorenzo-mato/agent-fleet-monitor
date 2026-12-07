@@ -36,25 +36,48 @@ fi
 
 # Ultima cuota de Codex: registro de las sesiones de los ultimos 8 dias.
 # Se inspeccionan hasta 20 rollouts recientes para no perderla si hay subagentes
-# sin eventos rate_limits, y se extraen tanto la ventana semanal (7 d) como 5 h.
+# sin eventos rate_limits. Cada ventana se elige POR SEPARADO y por fecha
+# parseada (no por texto): la semanal solo si dura 7 d (10080 min, o > 300),
+# la de 5 h solo si dura 300 min. Nunca se copia la de 5 h como semanal.
+# Las lineas se leen una a una (fromjson?) para que una escritura a medias no
+# invalide el resto del registro.
 codex_rl=null
 if [ -d ~/.codex/sessions ]; then
   mapfile -t files < <(find ~/.codex/sessions -name 'rollout-*.jsonl' -mmin -11520 -printf '%T@ %p\n' 2>/dev/null \
                        | sort -rn | head -20 | cut -d' ' -f2-)
   if [ "${#files[@]}" -gt 0 ]; then
     codex_rl=$(grep -h '"rate_limits"' "${files[@]}" 2>/dev/null \
-      | jq -c 'select(.payload.rate_limits != null) | {ts: .timestamp, rl: .payload.rate_limits}' 2>/dev/null \
-      | jq -s -c 'map(select((.rl.limit_id // "codex") == "codex")) | max_by(.ts) // null
-          | if . == null then null else
-            (.ts | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) as $at
-            | ([.rl.primary, .rl.secondary] | map(select(. != null))) as $ws
-            | (($ws | map(select(.window_minutes == 10080)) | .[0]) // ($ws | map(select(.window_minutes != 300)) | .[0]) // $ws[0]) as $sem
-            | ($ws | map(select(.window_minutes == 300)) | .[0] // null) as $c5
-            | {at: $at,
-               pct: ($sem.used_percent // null), reset: ($sem.resets_at // null),
-               ventana_min: ($sem.window_minutes // null),
-               cinco: (if $c5 == null then null else {at: $at, pct: ($c5.used_percent // null), reset: ($c5.resets_at // null), ventana_min: ($c5.window_minutes // null)} end),
-               alcanzado: (.rl.rate_limit_reached_type // null), plan: (.rl.plan_type // null)} end' 2>/dev/null)
+      | jq -R -c 'fromjson? | select(type == "object" and (.payload.rate_limits? | type) == "object")
+                  | {ts: .timestamp, rl: .payload.rate_limits}' 2>/dev/null \
+      | jq -s -c '
+          def iso:
+            if . == null then null
+            elif type == "number" then (if . > 100000000000 then (. / 1000 | floor) else . end)
+            elif type == "string" then
+              ((capture("^(?<b>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})?$")) // null) as $m
+              | if $m == null then null else
+                  (($m.b + "Z") | fromdateiso8601) as $t
+                  | ($m.z // "Z") as $z
+                  | if $z == "Z" then $t else
+                      ($z[1:] | gsub(":"; "")) as $hm
+                      | (($hm[0:2] | tonumber) * 3600 + ($hm[2:4] | tonumber) * 60) as $off
+                      | if ($z | startswith("-")) then $t + $off else $t - $off end
+                    end
+                end
+            else null end;
+          def fraccion: (capture("\\.(?<f>[0-9]+)") // null) as $c | if $c == null then 0 else ("0." + $c.f | tonumber) end;
+          def ventana($e): if $e == null then null else
+            {at: $e.at, pct: ($e.w.used_percent // null), reset: ($e.w.resets_at // null | iso), ventana_min: ($e.w.window_minutes // null)} end;
+          map(select((.rl.limit_id // "codex") == "codex") | . + {at: (.ts | iso)} | select(.at != null)
+              | . + {ord: (.at + (if (.ts | type) == "string" then (.ts | fraccion) else 0 end))}) as $ev
+          | [ $ev[] | . as $e | ([$e.rl.primary, $e.rl.secondary][] | select(type == "object")) | {at: $e.at, ord: $e.ord, w: .} ] as $ws
+          | ($ws | map(select((.w.window_minutes // 0) == 10080 or (.w.window_minutes // 0) > 300)) | max_by(.ord)) as $sem
+          | ($ws | map(select((.w.window_minutes // 0) == 300)) | max_by(.ord)) as $c5
+          | ($ev | max_by(.ord)) as $ult
+          | if $sem == null and $c5 == null then null else
+              (ventana($sem) // {at: null, pct: null, reset: null, ventana_min: null})
+              + {cinco: ventana($c5),
+                 alcanzado: ($ult.rl.rate_limit_reached_type // null), plan: ($ult.rl.plan_type // null)} end' 2>/dev/null)
     [ -z "$codex_rl" ] && codex_rl=null
   fi
 fi
@@ -75,7 +98,7 @@ for f in "$HOME"/.claude/sessions/*.json; do
     [ -d "$d" ] || continue
     for m in "$d"/*.meta.json; do
       [ -r "$m" ] || continue
-      grep -q '"finished":true' "$m" && continue
+      jq -e '.finished == true' "$m" >/dev/null 2>&1 && continue
       j="${m%.meta.json}.jsonl"
       [ -n "$(find "$j" -mmin -30 2>/dev/null)" ] && c_ag=$((c_ag + 1))
     done

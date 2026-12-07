@@ -1,0 +1,448 @@
+using Microsoft.Win32;
+
+namespace PanelEquipos;
+
+/// Icono de la bandeja y orquestador de:
+///   - _barra: resumen integrado dentro de la barra de Windows 11
+///   - _tira : tira flotante movible (independiente; pueden estar ambas)
+///   - _ficha: ficha de detalle con pestañas y geometria congelada durante el hover
+/// Una sola evaluacion de avisos (Avisos.Evaluar) alimenta todas las superficies,
+/// el icono y los globos.
+internal sealed class Bandeja : ApplicationContext
+{
+    const string ClaveInicio = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string NombreInicio = "PanelEquipos";
+    const long RetrasoHoverMs = 400;
+
+    readonly string _rutaAjustes = AlmacenAjustes.RutaPorDefecto;
+    readonly Ajustes _ajustes;
+    readonly NotifyIcon _icono = new();
+    readonly IconoBandeja _dibujoIcono;
+    readonly Notificador _notificador;
+    readonly MenuBandeja _menu;
+    readonly Ficha _ficha = new();
+    readonly Resumen _barra, _tira;
+    readonly HistorialAvisos _historial = new();
+    readonly CancellationTokenSource _cierre = new();
+    readonly System.Windows.Forms.Timer _refresco = new() { Interval = 60_000 };
+    readonly System.Windows.Forms.Timer _raton = new() { Interval = 100 };
+    readonly System.Windows.Forms.Timer _pulso = new() { Interval = 1000 };
+
+    IEnumerable<Resumen> Resumenes { get { yield return _barra; yield return _tira; } }
+
+    Estado? _datos;
+    ResultadoAvisos _avisos = ResultadoAvisos.Vacio;
+    string? _error;
+    bool _leyendo, _cerrando;
+    long _ultimoMovIcono;
+    Point _posIcono;
+    long _fueraDesde, _graciaHasta, _hoverResumenDesde;
+    Resumen? _origenHover;
+    long _proxima;
+    int _tickPulso;
+    bool _barraOcultaPorSistema;
+    PreferenciasForm? _preferencias;
+
+    public Bandeja()
+    {
+        _ajustes = AlmacenAjustes.Cargar(_rutaAjustes, out var problemaAjustes);
+        _barra = new Resumen(enBarra: true, _ajustes);
+        _tira = new Resumen(enBarra: false, _ajustes);
+        _dibujoIcono = new IconoBandeja(_icono);
+        _notificador = new Notificador(_icono);
+
+        _menu = new MenuBandeja(new AccionesMenu(
+            Actualizar: () => LeerSeguro(),
+            Fija: () => Fijar(!_ficha.Fija, activar: true),
+            Barra: () => VerBarra(!_ajustes.Barra.Visible),
+            Tira: () => VerTira(!_ajustes.Tira.Visible),
+            Preferencias: AbrirPreferencias,
+            Inicio: CambiarInicio,
+            Salir: Salir));
+        _menu.Menu.Opening += (_, _) => _menu.Sincronizar(_ficha.Fija, _ajustes.Barra.Visible, _ajustes.Tira.Visible, InicioActivo());
+
+        _icono.ContextMenuStrip = _menu.Menu;
+        _dibujoIcono.Poner(null, ResultadoAvisos.Vacio, gris: true);
+        _icono.Visible = true;
+
+        AplicarAjustesFicha();
+        _ficha.ContextMenuStrip = _menu.Menu;
+        foreach (var r in Resumenes)
+        {
+            r.ContextMenuStrip = _menu.Menu;
+            var inst = r;
+            inst.MouseEnter += (_, _) => EmpezarHover(inst);
+            inst.MouseMove += (_, _) => { if (!_ficha.Visible && _hoverResumenDesde == 0) EmpezarHover(inst); };
+            inst.MouseLeave += (_, _) => { if (_origenHover == inst) _hoverResumenDesde = 0; };
+            inst.Pulsada += () => { _origenHover = inst; Fijar(!_ficha.Fija, activar: true); };
+        }
+        _tira.Movida += p => { _ajustes.Tira.X = p.X; _ajustes.Tira.Y = p.Y; Guardar(); };
+
+        _icono.MouseMove += (_, _) =>
+        {
+            _ultimoMovIcono = Environment.TickCount64;
+            _posIcono = Cursor.Position;
+            if (!_ficha.Visible) Mostrar(null);
+        };
+        _icono.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Fijar(!_ficha.Fija, activar: true); };
+
+        _ficha.Movida += p => { _ajustes.Ficha.X = p.X; _ajustes.Ficha.Y = p.Y; Guardar(); };
+        _ficha.Cerrar += () => Fijar(false);
+        _ficha.Interaccion += () => { _fueraDesde = 0; _graciaHasta = Environment.TickCount64 + 650; };
+        _ficha.R.Actualizar = () => LeerSeguro();
+        _ficha.R.AlternarEncima = () =>
+        {
+            _ajustes.Ficha.SiempreEncima = !_ajustes.Ficha.SiempreEncima;
+            _ficha.SiempreEncima = _ajustes.Ficha.SiempreEncima;
+            _ficha.R.SiempreEncima = _ajustes.Ficha.SiempreEncima;
+            Guardar();
+        };
+
+        _raton.Tick += (_, _) => Proteger(VigilarRaton);
+        _pulso.Tick += (_, _) => Proteger(Pulso);
+        _refresco.Tick += (_, _) => LeerSeguro();
+        _refresco.Start();
+        Programar();
+        _pulso.Start();
+
+        // Eventos del sistema en lugar de sondear el registro cada segundo.
+        SystemEvents.UserPreferenceChanged += AlCambiarPreferenciasSistema;
+        SystemEvents.DisplaySettingsChanged += AlCambiarPantallas;
+
+        if (_ajustes.Barra.Visible) { _barra.Recolocar(null); _barra.Show(); }
+        if (_ajustes.Tira.Visible) { _tira.Recolocar(Guardada(_ajustes.Tira.X, _ajustes.Tira.Y)); _tira.Show(); }
+        if (_ajustes.Ficha.Fija) Fijar(true, activar: false);
+        if (problemaAjustes != null) _icono.ShowBalloonTip(6000, "Agent Fleet Monitor", problemaAjustes, ToolTipIcon.Info);
+        LeerSeguro();
+    }
+
+    static Point? Guardada(int? x, int? y) => x is int a && y is int b ? new Point(a, b) : null;
+
+    void Guardar()
+    {
+        if (!AlmacenAjustes.Guardar(_ajustes, _rutaAjustes, out var problema) && problema != null && !_cerrando)
+            _icono.ShowBalloonTip(5000, "Agent Fleet Monitor", problema, ToolTipIcon.Warning);
+    }
+
+    /// Ninguna excepcion de un temporizador o de un evento cierra la aplicacion.
+    void Proteger(Action a)
+    {
+        if (_cerrando) return;
+        try { a(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    void AlCambiarPreferenciasSistema(object? s, UserPreferenceChangedEventArgs e) => Proteger(() =>
+    {
+        Formato.InvalidarTema();
+        Flotante.InvalidarAjustesBarra();
+        if (_barra.Visible) { _barra.Recolocar(null); _barra.Invalidate(); }
+        PonerIcono();
+    });
+
+    void AlCambiarPantallas(object? s, EventArgs e) => Proteger(() =>
+    {
+        if (_barra.Visible) _barra.Recolocar(null);
+        if (_tira.Visible) _tira.Recolocar(null);
+        if (_ficha.Visible && _ficha.Fija) _ficha.Recolocar(null);
+        PonerIcono();
+    });
+
+    void AplicarAjustesFicha()
+    {
+        var f = _ajustes.Ficha;
+        _ficha.ZoomPedido = Ajustes.ZoomFicha(f.Tamano);
+        _ficha.ColumnasPedidas = f.Columnas;
+        _ficha.SiempreEncima = f.SiempreEncima || !_ficha.Fija;
+        _ficha.R.SiempreEncima = f.SiempreEncima;
+        _ficha.R.Estilo = f.Estilo;
+        _ficha.R.Contenido = _ajustes.Contenido;
+        _ficha.R.Umbrales = _ajustes.Umbrales;
+    }
+
+    void EmpezarHover(Resumen inst)
+    {
+        _origenHover = inst;
+        _hoverResumenDesde = Environment.TickCount64;
+        _raton.Start();
+    }
+
+    void Mostrar(Rectangle? desdeResumen)
+    {
+        // Cada sesion hover empieza en la pestaña por defecto.
+        _ficha.R.Filtro = _ajustes.Ficha.PestanaInicial;
+        _ficha.R.EquipoFoco = null;
+        _ficha.SiempreEncima = true;
+        _ficha.IniciarSesionHover(Cursor.Position, desdeResumen);
+        if (!_ficha.Visible) _ficha.Show();
+        _fueraDesde = 0;
+        _raton.Start();
+    }
+
+    void Ocultar()
+    {
+        _ficha.FinalizarSesionHover();
+        _ficha.Hide();
+        if (_hoverResumenDesde == 0) _raton.Stop();
+    }
+
+    void Fijar(bool fijar, bool activar = false)
+    {
+        bool estabaVisible = _ficha.Visible;
+        _ficha.FinalizarSesionHover();
+        _ficha.Fija = fijar;
+        if (_ajustes.Ficha.Fija != fijar) { _ajustes.Ficha.Fija = fijar; Guardar(); }
+        if (fijar)
+        {
+            if (!estabaVisible) { _ficha.R.Filtro = _ajustes.Ficha.PestanaInicial; _ficha.R.EquipoFoco = null; }
+            _ficha.SiempreEncima = _ajustes.Ficha.SiempreEncima;
+            Rectangle? ancla = _origenHover is { Visible: true } h ? h.Bounds
+                             : _barra.Visible ? _barra.Bounds
+                             : _tira.Visible ? _tira.Bounds : null;
+            _ficha.Recolocar(Cursor.Position, Guardada(_ajustes.Ficha.X, _ajustes.Ficha.Y), encimaDe: ancla);
+            if (!_ficha.Visible) _ficha.Show();
+            if (activar) _ficha.Activate();   // Esc y rueda sin tener que pulsarla antes
+            _hoverResumenDesde = 0;
+            _raton.Stop();
+        }
+        else Ocultar();
+    }
+
+    void VerBarra(bool ver)
+    {
+        _ajustes.Barra.Visible = ver;
+        Guardar();
+        if (ver) { _barraOcultaPorSistema = false; _barra.Recolocar(null); _barra.Show(); }
+        else _barra.Hide();
+    }
+
+    void VerTira(bool ver)
+    {
+        _ajustes.Tira.Visible = ver;
+        Guardar();
+        if (ver) { _tira.Recolocar(Guardada(_ajustes.Tira.X, _ajustes.Tira.Y)); _tira.Show(); }
+        else _tira.Hide();
+    }
+
+    void AbrirPreferencias()
+    {
+        if (_preferencias is { IsDisposed: false })
+        {
+            _preferencias.Activate();
+            return;
+        }
+        _preferencias = new PreferenciasForm(_ajustes.Clonar(), () => _datos, AplicarPreferencias);
+        _preferencias.FormClosed += (_, _) => _preferencias = null;
+        _preferencias.Show();
+        _preferencias.Activate();
+    }
+
+    /// Copia en vivo las preferencias aceptadas y refresca todo.
+    void AplicarPreferencias(Ajustes nuevo)
+    {
+        // Las posiciones y el estado «fija» siguen siendo los de la sesion.
+        nuevo.Ficha.Fija = _ajustes.Ficha.Fija;
+        (nuevo.Ficha.X, nuevo.Ficha.Y, nuevo.Tira.X, nuevo.Tira.Y) = (_ajustes.Ficha.X, _ajustes.Ficha.Y, _ajustes.Tira.X, _ajustes.Tira.Y);
+        bool barraAntes = _ajustes.Barra.Visible, tiraAntes = _ajustes.Tira.Visible;
+        _ajustes.Barra = nuevo.Barra;
+        _ajustes.Tira = nuevo.Tira;
+        _ajustes.Ficha = nuevo.Ficha;
+        _ajustes.Contenido = nuevo.Contenido;
+        _ajustes.Umbrales = nuevo.Umbrales;
+        _ajustes.Globos = nuevo.Globos;
+        _ajustes.Distro = nuevo.Distro;
+        _ajustes.Normalizar();
+        Guardar();
+
+        AplicarAjustesFicha();
+        Reevaluar();
+        if (_ajustes.Barra.Visible != barraAntes || _ajustes.Barra.Visible) VerBarra(_ajustes.Barra.Visible);
+        if (_ajustes.Tira.Visible != tiraAntes || _ajustes.Tira.Visible) VerTira(_ajustes.Tira.Visible);
+        if (_ficha.Visible)
+        {
+            if (_ficha.Fija) { _ficha.SiempreEncima = _ajustes.Ficha.SiempreEncima; _ficha.Recolocar(null); }
+            else Ocultar();
+        }
+    }
+
+    void Programar()
+    {
+        _refresco.Stop();
+        _refresco.Start();
+        _proxima = Environment.TickCount64 + _refresco.Interval;
+        _ficha.R.ProximaTick = _proxima;
+        foreach (var r in Resumenes) r.ProximaTick = _proxima;
+    }
+
+    void Pulso()
+    {
+        _tickPulso++;
+        _ficha.R.Leyendo = _leyendo;
+        foreach (var r in Resumenes) r.Leyendo = _leyendo;
+
+        if (_ajustes.Barra.Visible && _tickPulso % 2 == 0)
+        {
+            bool ocultar = Flotante.HayPantallaCompleta();
+            if (!ocultar && Flotante.BarraAutoOculta())
+            {
+                var geo = Flotante.GeometriaBarraPrincipal();
+                ocultar = geo is null || !geo.Value.visible;
+            }
+            if (ocultar && _barra.Visible) { _barra.Hide(); _barraOcultaPorSistema = true; }
+            else if (!ocultar && _barraOcultaPorSistema) { _barraOcultaPorSistema = false; _barra.Recolocar(null); _barra.Show(); }
+        }
+        if (_barra.Visible && _tickPulso % 5 == 0) { _barra.Recolocar(null); _barra.ReafirmarEncima(); }
+
+        // La antigüedad de las cuotas cambia con el reloj aunque no haya lecturas.
+        if (_tickPulso % 30 == 0) Reevaluar();
+
+        // Solo se repinta lo que muestra un tiempo que cambia cada segundo.
+        if (_tira.Visible && _tira.MuestraCuentaAtras) _tira.Invalidate();
+        if (_ficha.Visible)
+        {
+            _ficha.Invalidate();
+            if (_tickPulso % 5 == 0) _ficha.ReafirmarEncima();
+        }
+    }
+
+    void VigilarRaton()
+    {
+        long ahora = Environment.TickCount64;
+        var p = Cursor.Position;
+        bool dentro(Rectangle r) { r.Inflate(6, 6); return r.Contains(p); }
+
+        if (!_ficha.Visible && !_ficha.Fija)
+        {
+            if (_hoverResumenDesde > 0 && _origenHover is { Visible: true } ori && dentro(ori.Bounds))
+            {
+                long espera = ori.EsBarra ? RetrasoHoverMs : 180;
+                if (ahora - _hoverResumenDesde >= espera)
+                {
+                    _hoverResumenDesde = 0;
+                    Mostrar(ori.Bounds);
+                }
+                return;
+            }
+            _hoverResumenDesde = 0;
+            _raton.Stop();
+            return;
+        }
+
+        if (_ficha.Fija) { _raton.Stop(); return; }
+        if (ahora < _graciaHasta) { _fueraDesde = 0; return; }
+
+        bool sobreFicha = dentro(_ficha.Bounds);
+        bool sobreResumen = (_barra.Visible && dentro(_barra.Bounds)) || (_tira.Visible && dentro(_tira.Bounds));
+        bool sobreIcono = ahora - _ultimoMovIcono < 250 ||
+                          (Math.Abs(p.X - _posIcono.X) <= 1 && Math.Abs(p.Y - _posIcono.Y) <= 1);
+
+        if (sobreFicha || sobreIcono || sobreResumen) _fueraDesde = 0;
+        else
+        {
+            if (_fueraDesde == 0) _fueraDesde = ahora;
+            if (ahora - _fueraDesde > 380) Ocultar();
+        }
+    }
+
+    /// Lanza una lectura desde un evento sin dejar escapar excepciones.
+    async void LeerSeguro()
+    {
+        try { await Leer(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_cerrando) _error = ex.Message;
+        }
+    }
+
+    async Task Leer()
+    {
+        if (_leyendo || _cerrando) return;
+        _leyendo = true;
+        _ficha.R.Leyendo = true;
+        foreach (var r in Resumenes) r.Leyendo = true;
+        if (_ficha.Visible) _ficha.Invalidate();
+        try
+        {
+            var estado = await ClienteRecolector.Leer(_ajustes.Distro, _cierre.Token);
+            if (_cerrando) return;
+            _datos = estado;
+            _error = null;
+            Reevaluar();
+            _notificador.Procesar(_avisos, _ajustes.Globos);
+        }
+        catch (OperationCanceledException) when (_cierre.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (_cerrando) return;
+            _error = ex.Message;
+            Reevaluar();
+        }
+        finally
+        {
+            _leyendo = false;
+            if (!_cerrando)
+            {
+                _ficha.R.Leyendo = false;
+                foreach (var r in Resumenes) r.Leyendo = false;
+                Programar();
+                if (_ficha.Visible) _ficha.Recolocar(null);
+                if (_barra.Visible) _barra.Recolocar(null);
+                if (_tira.Visible) _tira.Recolocar(null);
+            }
+        }
+    }
+
+    /// Una sola evaluacion de avisos para todas las superficies y el icono.
+    void Reevaluar()
+    {
+        _avisos = Avisos.Evaluar(_datos, _ajustes.Umbrales, _historial, RelojSistema.Instancia);
+        _ficha.R.Datos = _datos;
+        _ficha.R.Avisos = _avisos;
+        _ficha.R.Error = _error;
+        foreach (var r in Resumenes) { r.Datos = _datos; r.Avisos = _avisos; r.Error = _error; r.Invalidate(); }
+        if (_ficha.Visible) _ficha.Invalidate();
+        PonerIcono();
+    }
+
+    void PonerIcono() => _dibujoIcono.Poner(_datos, _avisos, gris: _datos is null);
+
+    static bool InicioActivo()
+    {
+        using var k = Registry.CurrentUser.OpenSubKey(ClaveInicio);
+        return k?.GetValue(NombreInicio) is string v && v.Contains(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void CambiarInicio()
+    {
+        using var k = Registry.CurrentUser.CreateSubKey(ClaveInicio);
+        if (InicioActivo()) k.DeleteValue(NombreInicio, false);
+        else k.SetValue(NombreInicio, $"\"{Application.ExecutablePath}\"");
+    }
+
+    /// Cierre ordenado: cancela la lectura en curso (y mata su proceso), para
+    /// y libera los temporizadores, y no vuelve a tocar ninguna ventana.
+    void Salir()
+    {
+        if (_cerrando) return;
+        _cerrando = true;
+        _cierre.Cancel();
+        SystemEvents.UserPreferenceChanged -= AlCambiarPreferenciasSistema;
+        SystemEvents.DisplaySettingsChanged -= AlCambiarPantallas;
+        foreach (var t in new[] { _refresco, _raton, _pulso }) { t.Stop(); t.Dispose(); }
+        _preferencias?.Close();
+        _icono.Visible = false;
+        _barra.Close();
+        _tira.Close();
+        _ficha.Close();
+        _icono.Dispose();
+        _dibujoIcono.Dispose();
+        _menu.Dispose();
+        ExitThread();
+    }
+}

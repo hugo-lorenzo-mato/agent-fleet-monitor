@@ -10,33 +10,52 @@ internal static class Capturas
     public static void Generar(string estadoJson, string carpeta)
     {
         Directory.CreateDirectory(carpeta);
-        var datos = System.Text.Json.JsonSerializer.Deserialize<Estado>(File.ReadAllText(estadoJson));
+        var datos = Estado.Leer(File.ReadAllText(estadoJson));
         if (datos != null) Anonimizar(datos);
+        var ajustes = new Ajustes();
+        var avisos = Avisos.Evaluar(datos, ajustes.Umbrales, null, RelojSistema.Instancia);
         long proxima = Environment.TickCount64 + 42_000;
-        long hace = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 18;
         string Ruta(string n) => Path.Combine(carpeta, n);
+        using var fuentes = new Fuentes();
 
-        // 1) Tira de resumen (1 fila grande integrada en la barra de 48 px)
-        using (var res = new Resumen(enBarra: true) { Datos = datos })
-        using (var bmp = res.Renderizar(unaFila: true)) Guardar(Marco(bmp), Ruta("01-tira-resumen.png"));
+        ContextoResumen Contexto(bool barra, DisposicionBarra d) => new()
+        {
+            Datos = datos, Avisos = avisos, Contenido = ajustes.Contenido, Umbrales = ajustes.Umbrales,
+            EnBarra = barra, Clara = false, Alto = barra ? 46 : 0, Disposicion = d, AnchoMaximo = 1800, ProximaTick = proxima,
+        };
+
+        // 1) Resumen integrado en la barra de 48 px (cápsulas)
+        Guardar(Marco(SeleccionResumen.Bitmap(new EstiloCapsulas(), Contexto(true, DisposicionBarra.Auto), 1f, fuentes)), Ruta("01-tira-resumen.png"));
 
         // 2) Icono de la bandeja en sus estados
         Guardar(Iconos(), Ruta("02-icono-bandeja.png"));
 
-        // 3-6) Ficha: tres tamanos (Muy grande en una pantalla de 3440x1392) y fija
-        var ficha = (double zoom, bool fija, Rectangle? area, string filtro) =>
+        // 3-6) Ficha: tamaños, 2 columnas en una pantalla ultrapanorámica y fija
+        Bitmap Ficha(double zoom, bool fija, Rectangle? area, string filtro, EstiloFicha estilo = EstiloFicha.Tarjetas)
         {
-            using var f = new Ficha { ZoomPedido = zoom, Datos = datos, UltimaLectura = hace, Proxima = proxima, OcultarCorreos = true, Filtro = filtro };
+            using var f = new Ficha { ZoomPedido = zoom };
+            f.R.Datos = datos;
+            f.R.Avisos = avisos;
+            f.R.Estilo = estilo;
+            f.R.ProximaTick = proxima;
+            f.R.OcultarCorreos = true;
+            f.R.Filtro = filtro;
             f.Fija = fija;
             return f.Renderizar(area);
-        };
-        using (var b = ficha(1.0, false, null, "agentes")) Guardar(Marco(b), Ruta("03-ficha-normal.png"));
-        using (var b = ficha(1.15, false, null, "agentes")) Guardar(Marco(b), Ruta("04-ficha-grande.png"));
-        using (var b = ficha(1.5, false, new Rectangle(0, 0, 3440, 1392), "todos")) Guardar(Marco(b), Ruta("05-ficha-muy-grande-2-columnas.png"));
-        using (var b = ficha(1.0, true, null, "agentes")) Guardar(Marco(b), Ruta("06-ficha-fija.png"));
+        }
+        Guardar(Marco(Ficha(1.0, false, null, "agentes")), Ruta("03-ficha-normal.png"));
+        Guardar(Marco(Ficha(1.25, false, null, "agentes")), Ruta("04-ficha-grande.png"));
+        Guardar(Marco(Ficha(1.5, false, new Rectangle(0, 0, 3440, 1392), "todos")), Ruta("05-ficha-muy-grande-2-columnas.png"));
+        Guardar(Marco(Ficha(1.0, true, null, "agentes")), Ruta("06-ficha-fija.png"));
 
-        // 7) Menu del clic derecho con el submenu de tamano abierto
+        // 7) Menu del clic derecho (el real, sin acciones)
         Guardar(Menu(), Ruta("07-menu.png"));
+
+        // 8) Tira flotante: Tabla clásica (v1)
+        Guardar(Marco(SeleccionResumen.Bitmap(new EstiloTablaClasica(), Contexto(false, DisposicionBarra.DosFilas), 1.25f, fuentes)), Ruta("08-tira-tabla-clasica.png"));
+
+        // 9) Pestaña Avisos
+        Guardar(Marco(Ficha(1.0, false, null, "avisos")), Ruta("09-avisos.png"));
     }
 
     /// Las capturas se publican: fuera nombres de equipos, correos, nodo de
@@ -110,9 +129,10 @@ internal static class Capturas
     /// Los estados del icono, sobre un fondo como el de la barra de tareas.
     static Bitmap Iconos()
     {
-        var estados = new (double? pct, string texto)[]
+        var estados = new (double? pct, Severidad? sev, string texto)[]
         {
-            (27, "< 50 %"), (55, "50–69 %"), (78, "70–84 %"), (90, "≥ 85 %"), (100, "agotada"), (null, "leyendo"),
+            (27, null, "< 50 %"), (55, null, "50–69 %"), (78, null, "70–84 %"), (90, Severidad.Atencion, "≥ 85 %"),
+            (100, Severidad.Critico, "agotada"), (null, null, "leyendo"),
         };
         int n = 40, celda = 96, alto = 112;
         var bmp = new Bitmap(celda * estados.Length + 24, alto);
@@ -125,57 +145,33 @@ internal static class Capturas
         for (int i = 0; i < estados.Length; i++)
         {
             int x = 12 + i * celda;
-            using var ic = Bandeja.DibujarIcono(estados[i].pct, n);
+            using var ic = IconoBandeja.Dibujar(estados[i].pct, estados[i].sev, n);
             g.DrawImage(ic, x + (celda - n) / 2, 22);
             g.DrawString(estados[i].texto, fuente, tinta, new RectangleF(x, 22 + n + 14, celda, 20), sf);
         }
         return bmp;
     }
 
-    /// El menu real se monta igual que en Bandeja y se dibuja fuera de la
-    /// pantalla y transparente, para no mostrar nada al usuario.
+    /// El menu real (MenuBandeja, sin acciones) se dibuja fuera de la pantalla
+    /// y transparente, para no mostrar nada al usuario.
     static Bitmap Menu()
     {
-        using var menu = new ContextMenuStrip { Opacity = 0 };
-        menu.Items.Add("Actualizar ahora");
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Ficha fija en pantalla"));
-        menu.Items.Add(new ToolStripMenuItem("Resumen en la barra de Windows") { Checked = true });
-        menu.Items.Add(new ToolStripMenuItem("Tira flotante movible"));
-        var tam = new ToolStripMenuItem("Tamaño de la ficha");
-        var tamTira = new ToolStripMenuItem("Tamaño de la tira flotante");
-        tam.DropDownItems.Add(new ToolStripMenuItem("Normal"));
-        tam.DropDownItems.Add(new ToolStripMenuItem("Grande") { Checked = true });
-        tam.DropDownItems.Add(new ToolStripMenuItem("Muy grande"));
-        tam.DropDown.Opacity = 0;
-        menu.Items.Add(tam);
-        menu.Items.Add(tamTira);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("Iniciar con Windows") { Checked = true });
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Salir");
-
+        using var mb = new MenuBandeja(null);
+        mb.Sincronizar(fija: false, barra: true, tira: false, inicio: true);
+        var menu = mb.Menu;
+        menu.Opacity = 0;
         var lejos = new Point(SystemInformation.VirtualScreen.Right - 1, SystemInformation.VirtualScreen.Bottom - 1);
         menu.Show(lejos);
-        tam.Select();
-        tam.ShowDropDown();
         Application.DoEvents();
-
         using var principal = new Bitmap(menu.Width, menu.Height);
         menu.DrawToBitmap(principal, new Rectangle(Point.Empty, menu.Size));
-        var sub = tam.DropDown;
-        using var secundario = new Bitmap(sub.Width, sub.Height);
-        sub.DrawToBitmap(secundario, new Rectangle(Point.Empty, sub.Size));
-        int ySub = tam.Bounds.Y - 3;
-        tam.HideDropDown();
         menu.Close();
 
         int m = 16;
-        var bmp = new Bitmap(m + principal.Width + secundario.Width - 4 + m, m + Math.Max(principal.Height, ySub + secundario.Height) + m);
+        var bmp = new Bitmap(principal.Width + 2 * m, principal.Height + 2 * m);
         using var g = Graphics.FromImage(bmp);
         g.Clear(ColorTranslator.FromHtml("#1F2328"));
         g.DrawImage(principal, m, m);
-        g.DrawImage(secundario, m + principal.Width - 4, m + ySub);
         return bmp;
     }
 }

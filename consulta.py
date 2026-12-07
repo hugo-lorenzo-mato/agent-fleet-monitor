@@ -36,6 +36,9 @@ def cloud_status():
             if not isinstance(tasks, list):
                 raise ValueError("lista de tareas esperada")
             for task in tasks:
+                if not isinstance(task, dict):
+                    counts[None] += 1
+                    continue
                 state = task.get("status", task.get("state"))
                 if not isinstance(state, str):
                     state = None
@@ -71,27 +74,58 @@ def percent(value):
     return f"{value:.0f}%" if isinstance(value, (int, float)) else EMPTY
 
 
+# Misma regla que la bandeja (PanelEquipos.Core/Analisis.cs): un dato es
+# antiguo si tiene mas de 1 h, venga de donde venga; un reinicio previsto ya
+# cumplido no se trata como antiguo, pero tampoco como vigente (pendiente de
+# lectura, se muestra «↺»).
+STALE_SECONDS = 3600
+RESET_DONE = "↺"
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def reset_done(window, now):
+    if window.get("reinicio_cumplido") or window.get("reiniciado"):
+        return True
+    reset = window.get("reset")
+    return _number(reset) and reset <= now
+
+
+def stale(window, now):
+    at = window.get("at")
+    return not reset_done(window, now) and _number(at) and now - at > STALE_SECONDS
+
+
 def quota(service, field, now):
-    if not service:
+    """Cuota que manda: la mayor entre 5 h, semanal y (en Claude) limites por modelo."""
+    if not isinstance(service, dict):
         return EMPTY
-    windows = [service.get("semanal") or {}]
+    candidates = []
+    for key, five in (("cinco", True), ("semanal", False)):
+        window = service.get(key)
+        if isinstance(window, dict) and _number(window.get("pct")):
+            candidates.append((window, five))
     if field == "claude":
-        windows.extend(service.get("modelos") or [])
-    window = max(windows, key=lambda x: -1 if x.get("pct") is None else x["pct"])
-    value = percent(window.get("pct"))
-    stale = (
-        window.get("at") is not None
-        and now - window["at"] > 3600
-        and (window.get("fuente") == "copia" or "nombre" in window)
-        and not window.get("reiniciado")
-    )
-    return f"~{value}" if stale else value
+        for model in service.get("modelos") or []:
+            if isinstance(model, dict) and _number(model.get("pct")) \
+                    and (model["pct"] > 0 or not stale(model, now)):
+                candidates.append((model, False))
+    if not candidates:
+        return EMPTY
+    live = [(w, five) for w, five in candidates if not reset_done(w, now)]
+    if not live:
+        return RESET_DONE
+    window, five = max(live, key=lambda c: (c[0]["pct"], c[1]))
+    value = percent(window["pct"]) + (" 5h" if five else "")
+    return f"~{value}" if stale(window, now) else value
 
 
 def activity(machine, field, now):
     used = quota(machine.get(field), field, now)
     data = machine.get("sesiones")
-    if not data or not machine["lectura_actual"]:
+    if not data or not machine.get("lectura_actual"):
         return f"{used} · {EMPTY}" if used != EMPTY else EMPTY
     current = f"{data[field + '_activas']}/{data[field]}"
     agents = data[field + "_agentes"]
@@ -110,7 +144,8 @@ def tokens_text(value):
     return str(value)
 
 
-def rows_for(snapshot):
+def rows_for(snapshot, now=None):
+    now = snapshot["generado"] if now is None else now
     rows = []
     for machine in snapshot["equipos"]:
         resources = machine.get("recursos") or {}
@@ -121,15 +156,15 @@ def rows_for(snapshot):
             network = "Fuera"
         else:
             network = "Sin datos"
-        tmux = machine.get("tmux") if machine["lectura_actual"] else None
+        tmux = machine.get("tmux") if machine.get("lectura_actual") else None
         ram = resources.get("ram_tot") or 0
-        ram_used = 100 * (ram - resources["ram_libre"]) / ram if ram and resources.get("ram_libre") is not None else None
+        ram_used = 100 * (ram - resources["ram_libre"]) / ram if ram and _number(resources.get("ram_libre")) else None
         cpu_ram = f"{percent(resources.get('cpu'))}/{percent(ram_used)}" if resources else EMPTY
         rows.append((
             machine["nombre"], network,
-            activity(machine, "claude", snapshot["generado"]),
-            activity(machine, "codex", snapshot["generado"]),
-            tokens_text(machine.get("tokens_codex_hoy") if machine["lectura_actual"] else None),
+            activity(machine, "claude", now),
+            activity(machine, "codex", now),
+            tokens_text(machine.get("tokens_codex_hoy") if machine.get("lectura_actual") else None),
             f"{tmux['ubuntu']}/{tmux['windows']}" if tmux is not None else EMPTY,
             cpu_ram,
         ))
@@ -137,7 +172,8 @@ def rows_for(snapshot):
 
 
 LEGEND = (
-    "Claude/Codex: cuota usada · trabajando/abiertas (+subagentes). ~ cuota antigua.",
+    "Claude/Codex: cuota usada (la mayor entre 5 h y semanal; «5h» si manda la de 5 h) · "
+    "trabajando/abiertas (+subagentes). ~ dato de hace más de 1 h. ↺ reinicio cumplido, pendiente de lectura.",
     "Tokens: uso de Codex registrado hoy en cada equipo, incluida caché. U/W: Ubuntu/Windows.",
     "— indica que el dato no está disponible en esta lectura.",
 )
