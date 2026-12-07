@@ -489,10 +489,12 @@ internal sealed class FichaRender
             int d = l.S(8);
             Color dot = !online ? Formato.Gris : sev is { } s ? Formato.PorSeveridad(s) : Formato.Verde;
             var (xEq, wEq) = colPos["equipo"];
-            l.Punto(dot, xEq, yt + (fN.Height - d) / 2, d);
-            l.Texto(q.Nombre, fN, online ? Formato.Texto : Formato.Tenue, xEq + d + l.S(8), yt, Math.Max(l.S(30), wEq - d - l.S(8)), corta: true);
-            int yv = yt + (fN.Height - fV.Height) / 2;
-            int yp = yt + (fN.Height - fP.Height) / 2;
+            int yMid = yt + fN.Height / 2;
+            int yBase = l.BaseEnCentro(fN, yMid);
+            l.Punto(dot, xEq, yMid - d / 2, d);
+            l.Texto(q.Nombre, fN, online ? Formato.Texto : Formato.Tenue, xEq + d + l.S(8), l.YEnBase(fN, yBase), Math.Max(l.S(30), wEq - d - l.S(8)), corta: true);
+            int yv = l.YEnBase(fV, yBase);
+            int yp = l.YEnBase(fP, yBase);
             if (colPos.TryGetValue("claude", out var cCl))
                 CeldaCuota(l, Analisis.PeorClaude(q.Claude, Ahora, Contenido.Cinco), cCl.x, yv, yp, fV, fP, cCl.ancho);
             if (colPos.TryGetValue("codex", out var cCx))
@@ -628,8 +630,9 @@ internal sealed class FichaRender
             l.RedondeadoConBorde(cBg, cBd, new Rectangle(cx, y, cellW, hCeldas), l.S(7));
             l.FondoTexto = cBg;
             int px = cx + l.S(8), py = y + l.S(6);
-            l.Texto(lbl, fMi, Formato.Tenue, px, py + (fBig.Height - fMi.Height) / 2);
-            l.Texto(val, fBig, sev != null ? ac : Formato.Texto, cx + cellW - l.S(8), py, derecha: true);
+            int yBaseCelda = l.BaseEnCentro(fBig, py + fBig.Height / 2);
+            l.Texto(lbl, fMi, Formato.Tenue, px, l.YEnBase(fMi, yBaseCelda));
+            l.Texto(val, fBig, sev != null ? ac : Formato.Texto, cx + cellW - l.S(8), l.YEnBase(fBig, yBaseCelda), derecha: true);
             if (sub.Length > 0) l.Texto(sub, fNp, Formato.Tenue, px, py + fBig.Height + l.S(2), cellW - l.S(16), corta: true);
         }
         l.FondoTexto = Formato.Tarjeta;
@@ -708,6 +711,7 @@ internal sealed class FichaRender
 
         int totalW = vals.Sum(z => z.chip ? l.S(8) + l.Ancho(z.t, z.f) + l.S(12) : l.Ancho(z.t, z.f));
         int xv = der - totalW;
+        int yBaseFila = l.BaseEnCentro(fN, y + fN.Height / 2);
         foreach (var (t, f, c, chip) in vals)
         {
             if (chip)
@@ -718,14 +722,14 @@ internal sealed class FichaRender
             }
             else
             {
-                l.Texto(t, f, c, xv, y + (fN.Height - f.Height) / 2);
+                l.Texto(t, f, c, xv, l.YEnBase(f, yBaseFila));
                 xv += l.Ancho(t, f);
             }
         }
-        if (vals.Count == 0) l.Texto("sin dato", fP, Formato.Tenue, der, y + l.S(1), derecha: true);
+        if (vals.Count == 0) l.Texto("sin dato", fP, Formato.Tenue, der, l.YEnBase(fP, yBaseFila), derecha: true);
 
         // Izquierda: servicio + correo + compartida
-        l.Texto(servicio, fF, colSvc, izq, y);
+        l.Texto(servicio, fF, colSvc, izq, l.YEnBase(fF, yBaseFila));
         int xe = izq + l.S(60);
         int maxEmailW = Math.Max(l.S(60), der - totalW - xe - l.S(14));
         string shared = otros.Count > 0 ? " · también en " + string.Join(", ", otros) : "";
@@ -737,19 +741,19 @@ internal sealed class FichaRender
             {
                 l.Redondeado(Formato.Borde, new Rectangle(xe - l.S(4), y - l.S(1), wb + l.S(8), hb), l.S(4));
                 l.FondoTexto = Formato.Borde;
-                l.Texto(marca, fP, Formato.Tenue, xe + (wb - l.Ancho(marca, fP)) / 2, y + (hb - fP.Height) / 2 - l.S(1));
+                l.Texto(marca, fP, Formato.Tenue, xe + (wb - l.Ancho(marca, fP)) / 2, l.YCentrado(fP, y - l.S(1) + hb / 2));
                 l.FondoTexto = Formato.Tarjeta;
             }
             if (shared.Length > 0)
-                l.Texto(shared, fP, Formato.Tenue, xe + wb + l.S(6), y + (fN.Height - fP.Height) / 2, Math.Max(l.S(20), maxEmailW - wb - l.S(6)), corta: true);
+                l.Texto(shared, fP, Formato.Tenue, xe + wb + l.S(6), l.YEnBase(fP, yBaseFila), Math.Max(l.S(20), maxEmailW - wb - l.S(6)), corta: true);
         }
         else
         {
             string correo = email ?? "cuenta desconocida";
             int wc = l.Ancho(correo, fN);
-            l.Texto(correo, fN, Formato.Texto, xe, y, Math.Min(wc + 2, maxEmailW), corta: true);
+            l.Texto(correo, fN, Formato.Texto, xe, l.YEnBase(fN, yBaseFila), Math.Min(wc + 2, maxEmailW), corta: true);
             if (shared.Length > 0 && wc + l.S(8) < maxEmailW)
-                l.Texto(shared, fP, Formato.Tenue, xe + wc, y + (fN.Height - fP.Height) / 2, maxEmailW - wc, corta: true);
+                l.Texto(shared, fP, Formato.Tenue, xe + wc, l.YEnBase(fP, yBaseFila), maxEmailW - wc, corta: true);
         }
 
         // Segunda linea: sesiones a la izquierda + reinicio a la derecha

@@ -5,11 +5,16 @@ namespace PanelEquipos;
 /// Zona clicable producida al componer (botones pintados, filas de avisos…).
 internal readonly record struct Zona(Rectangle Rect, Action Accion);
 
+/// Metricas reales de tinta (medidas sobre el renderizado GDI de "H0") para
+/// alinear distintas fuentes por su linea base real y centrar opticamente.
+internal readonly record struct MetricaFuente(int Top, int Base, int CapH);
+
 /// Cache de fuentes por (clave, escala). La escala incluye el DPI real del
 /// monitor y el tamaño elegido, asi un cambio de DPI crea fuentes nuevas.
 internal sealed class Fuentes : IDisposable
 {
     readonly Dictionary<(string, int), Font> _cache = new();
+    readonly Dictionary<Font, MetricaFuente> _metricas = new();
 
     // Tamaños en pixeles a 96 ppp y escala 1.
     static (string familia, float px, FontStyle estilo) Definicion(string clave) => clave switch
@@ -49,10 +54,50 @@ internal sealed class Fuentes : IDisposable
         return f;
     }
 
+    public MetricaFuente Metrica(Font f)
+    {
+        if (_metricas.TryGetValue(f, out var m)) return m;
+        m = MedirTinta(f);
+        _metricas[f] = m;
+        return m;
+    }
+
+    static MetricaFuente MedirTinta(Font f)
+    {
+        int w = Math.Max(24, f.Height * 2);
+        int h = Math.Max(16, f.Height + 6);
+        try
+        {
+            using var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.Black);
+                TextRenderer.DrawText(g, "H0", f, new Rectangle(0, 0, w, h), Color.White, Color.Black, Lienzo.Base);
+            }
+            int top = -1, bot = -1;
+            for (int y = 0; y < h; y++)
+            {
+                bool hay = false;
+                for (int x = 0; x < w; x++)
+                {
+                    var px = bmp.GetPixel(x, y);
+                    if (px.R > 48 || px.G > 48 || px.B > 48) { hay = true; break; }
+                }
+                if (hay) { if (top < 0) top = y; bot = y; }
+            }
+            if (top >= 0 && bot >= top) return new(top, bot, bot - top + 1);
+        }
+        catch (ArgumentException) { }
+        int t = Math.Max(1, f.Height / 5);
+        int b = Math.Max(t + 1, f.Height * 4 / 5);
+        return new(t, b, b - t + 1);
+    }
+
     public void Limpiar()
     {
         foreach (var f in _cache.Values) f.Dispose();
         _cache.Clear();
+        _metricas.Clear();
     }
 
     public void Dispose() => Limpiar();
@@ -94,6 +139,24 @@ internal sealed class Lienzo
 
     public int S(double v) => (int)Math.Round(v * Escala);
     public Font F(string clave) => _fuentes.Obtener(clave, Escala);
+    public MetricaFuente Metrica(Font f) => _fuentes.Metrica(f);
+
+    /// Linea base compartida centrada opticamente alrededor de yCentro.
+    public int BaseEnCentro(Font fRef, int yCentro)
+    {
+        var m = Metrica(fRef);
+        return yCentro + m.CapH / 2;
+    }
+
+    /// Coordenada Y para colocar la fuente f exactamente sobre la linea base yBase.
+    public int YEnBase(Font f, int yBase) => yBase - Metrica(f).Base;
+
+    /// Coordenada Y para centrar opticamente la tinta de f alrededor de yCentro.
+    public int YCentrado(Font f, int yCentro)
+    {
+        var m = Metrica(f);
+        return yCentro - (m.Top + m.Base) / 2;
+    }
 
     public int Ancho(string t, Font f) => string.IsNullOrEmpty(t) ? 0 : TextRenderer.MeasureText(t, f, Size.Empty, Base).Width;
 
@@ -102,7 +165,8 @@ internal sealed class Lienzo
         if (G is null || string.IsNullOrEmpty(t)) return;
         var flags = Base | (derecha ? TextFormatFlags.Right : TextFormatFlags.Left) | (corta ? TextFormatFlags.EndEllipsis : 0);
         int ancho = w > 0 ? w : Ancho(t, f) + 2;
-        var r = derecha ? new Rectangle(x - ancho, y, ancho, f.Height + 2) : new Rectangle(x, y, ancho, f.Height + 2);
+        int alto = Math.Max(f.Height + 2, Metrica(f).Base + 6);
+        var r = derecha ? new Rectangle(x - ancho, y, ancho, alto) : new Rectangle(x, y, ancho, alto);
         TextRenderer.DrawText(G, t, f, r, c, FondoTexto, flags);
     }
 
@@ -187,7 +251,7 @@ internal sealed class Lienzo
             Redondeado(fondo, new Rectangle(x, y, w, h), radio);
             var ant = FondoTexto;
             FondoTexto = fondo;
-            Texto(t, f, tinta, x + padX, y + padY);
+            Texto(t, f, tinta, x + padX, YCentrado(f, y + h / 2));
             FondoTexto = ant;
         }
         return w;

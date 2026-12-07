@@ -25,7 +25,7 @@ internal static class PiezasBarra
             if (acento is { } ac3) l.Redondeado(ac3, new Rectangle(x, capY + l.S(3), l.S(3), capH - l.S(6)), l.S(2));
             l.FondoTexto = bg;
             if (punto && acento is { } ac4) l.Punto(ac4, x + pad, capY + (capH - d) / 2, d);
-            l.Texto(t, f, tinta, x + pad + sep, capY + (capH - f.Height) / 2);
+            l.Texto(t, f, tinta, x + pad + sep, l.YCentrado(f, capY + capH / 2));
             l.FondoTexto = p.Fondo;
         }
         return w;
@@ -86,16 +86,17 @@ internal sealed class EstiloMinimo : IEstiloResumen
         }
         l.FondoTexto = bg;
         int yMid = capY + capH / 2;
+        int yBase = l.BaseEnCentro(fVal, yMid);
         l.Punto(n > 0 ? avCol : p.Verde, x + pad, yMid - d / 2, d);
         int xc = x + pad + d + l.S(8);
         foreach (var (t, f, col) in segs)
         {
-            l.Texto(t, f, col, xc, yMid - f.Height / 2);
+            l.Texto(t, f, col, xc, l.YEnBase(f, yBase));
             xc += l.Ancho(t, f);
         }
         l.Linea(Formato.Atenuar(p.Tenue, bg, 0.4), xc + wSep / 2, capY + l.S(8), xc + wSep / 2, capY + capH - l.S(8));
         xc += wSep;
-        l.Texto(av, fTag, avCol, xc, yMid - fTag.Height / 2);
+        l.Texto(av, fTag, avCol, xc, l.YEnBase(fTag, yBase));
         l.FondoTexto = p.Fondo;
         x += w;
         return new Size(x + l.S(4), alto);
@@ -174,12 +175,16 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         int gapY = Math.Clamp(sob / 3, 1, 4);
         int yTop = capY + Math.Max(2, (capH - fNom.Height - gapY - hBot) / 2);
         int yBot = yTop + fNom.Height + gapY;
+        int yMidTop = yTop + fNom.Height / 2;
+        int yMidBot = yBot + hBot / 2;
+        int yBaseTop = l.BaseEnCentro(fNom, yMidTop);
+        int yBaseBot = l.BaseEnCentro(fVal, yMidBot);
         int xc = x + pad;
-        l.Texto(titLey, fMicro, p.Tenue, xc, yTop + (fNom.Height - fMicro.Height) / 2);
+        l.Texto(titLey, fMicro, p.Tenue, xc, l.YEnBase(fMicro, yBaseTop));
         int xl = xc;
         foreach (var (t, col) in leyenda)
         {
-            l.Texto(t, fLbl, col, xl, yBot + (hBot - fLbl.Height) / 2);
+            l.Texto(t, fLbl, col, xl, l.YEnBase(fLbl, yBaseBot));
             xl += l.Ancho(t, fLbl);
         }
         xc += wLey;
@@ -193,12 +198,12 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
             bool prob = it.Sev >= Severidad.Atencion;
             Color dot = !it.Online ? Formato.Gris : prob ? p.Sev(it.Sev) : p.Verde;
             Color colNom = !it.Online ? p.Tenue : (it.Problema != null ? p.Sev(it.Sev) : p.Txt);
-            l.Punto(dot, xc, yTop + (fNom.Height - d) / 2, d);
-            l.Texto(Formato.Corto(it.Q.Nombre, 12), fNom, colNom, xc + l.S(9), yTop);
+            l.Punto(dot, xc, yMidTop - d / 2, d);
+            l.Texto(Formato.Corto(it.Q.Nombre, 12), fNom, colNom, xc + l.S(9), l.YEnBase(fNom, yBaseTop));
             int xb = xc;
             foreach (var (t, f, col) in cols[i])
             {
-                l.Texto(t, f, col, xb, yBot + (hBot - f.Height) / 2);
+                l.Texto(t, f, col, xb, l.YEnBase(f, yBaseBot));
                 xb += l.Ancho(t, f);
             }
             xc += anchos[i];

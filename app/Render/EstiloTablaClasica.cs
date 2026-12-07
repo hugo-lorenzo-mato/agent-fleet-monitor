@@ -39,7 +39,7 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
         int anchoEt = Math.Max(filas.Max(z => l.Ancho(z.et, fE)), l.Ancho(cuenta, fN));
         l.Texto(cuenta, fN, Formato.Gris, x, padY);
         for (int k = 0; k < filas.Count; k++)
-            l.Texto(filas[k].et, fE, filas[k].col, x, ys[k] + (hV - fE.Height) / 2);
+            l.Texto(filas[k].et, fE, filas[k].col, x, l.YEnBase(fE, l.BaseEnCentro(fV, ys[k] + hV / 2)));
         x += anchoEt + hueco;
 
         foreach (var it in eqs)
@@ -83,16 +83,17 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
             for (int k = 0; k < filas.Count; k++)
             {
                 var (t, col, f) = cifras[k];
+                int yBase = l.BaseEnCentro(fV, ys[k] + hV / 2);
                 if (filas[k].id == "sistema")
                 {
-                    l.Texto(t, f, col, x + w, ys[k] + (hV - f.Height) / 2, derecha: true);
+                    l.Texto(t, f, col, x + w, l.YEnBase(f, yBase), derecha: true);
                     continue;
                 }
-                l.Texto(t, f, col, xCifra, ys[k] + (hV - f.Height) / 2, derecha: true);
+                l.Texto(t, f, col, xCifra, l.YEnBase(f, yBase), derecha: true);
                 int xb = xCifra + sep;
                 foreach (var (bt, bc) in insignias[k])
                 {
-                    l.Texto(bt, fB, bc, xb, ys[k] + (hV - fB.Height) / 2 + l.S(1));
+                    l.Texto(bt, fB, bc, xb, l.YEnBase(fB, yBase));
                     xb += l.Ancho(bt, fB);
                 }
             }
