@@ -152,11 +152,12 @@ internal sealed class Ficha : Flotante
         return new Rectangle(x, y, w, h);
     }
 
-    public void Recolocar(Point? puntero, Point? posicionFija = null, Rectangle? encimaDe = null)
+    public void Recolocar(Point? puntero, Point? posicionFija = null, Rectangle? encimaDe = null, bool anclarEmergente = false)
     {
         _recolocarPendiente = false;
         if (puntero is { } p) _ancla = p;
         if (encimaDe is { } r0) _junto = r0;
+        else if (anclarEmergente) _junto = null;
 
         // Durante una sesion hover, NO encoger ni mover la ventana al cambiar de
         // pestaña: solo crecer si llega un dato nuevo mas alto (y si no, scroll).
@@ -175,7 +176,8 @@ internal sealed class Ficha : Flotante
             return;
         }
 
-        Point? origen = Fija ? (posicionFija ?? (Visible ? Location : null)) : null;
+        bool usarEmergente = !Fija || encimaDe != null || anclarEmergente || (posicionFija == null && !Visible);
+        Point? origen = usarEmergente ? null : (posicionFija ?? (Visible ? Location : null));
         var pantalla = Screen.FromPoint(origen ?? _ancla);
         var area = pantalla.WorkingArea;
         Ajustar(area);
@@ -184,7 +186,9 @@ internal sealed class Ficha : Flotante
         int h = Math.Min(_altoTotal, area.Height - S(16));
         _scroll = Math.Clamp(_scroll, 0, Math.Max(0, _altoTotal - h));
 
-        if (Fija)
+        if (usarEmergente)
+            Bounds = PosicionarEmergente(area, pantalla.Bounds, w, h);
+        else
         {
             int x = origen?.X ?? area.Right - w - S(12);
             int y = origen?.Y ?? area.Bottom - h - S(12);
@@ -192,7 +196,6 @@ internal sealed class Ficha : Flotante
             y = Math.Clamp(y, area.Top, Math.Max(area.Top, area.Bottom - h));
             Bounds = new Rectangle(x, y, w, h);
         }
-        else Bounds = PosicionarEmergente(area, pantalla.Bounds, w, h);
         Invalidate();
     }
 

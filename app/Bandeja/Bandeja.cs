@@ -53,7 +53,7 @@ internal sealed class Bandeja : ApplicationContext
 
         _menu = new MenuBandeja(new AccionesMenu(
             Actualizar: () => LeerSeguro(),
-            Fija: () => Fijar(!_ficha.Fija, activar: true),
+            Fija: () => Fijar(!_ficha.Fija, activar: true, usarGuardada: true),
             Barra: () => VerBarra(!_ajustes.Barra.Visible),
             Tira: () => VerTira(!_ajustes.Tira.Visible),
             Preferencias: AbrirPreferencias,
@@ -74,7 +74,7 @@ internal sealed class Bandeja : ApplicationContext
             inst.MouseEnter += (_, _) => EmpezarHover(inst);
             inst.MouseMove += (_, _) => { if (!_ficha.Visible && _hoverResumenDesde == 0) EmpezarHover(inst); };
             inst.MouseLeave += (_, _) => { if (_origenHover == inst) _hoverResumenDesde = 0; };
-            inst.Pulsada += () => { _origenHover = inst; Fijar(!_ficha.Fija, activar: true); };
+            inst.Pulsada += () => { _origenHover = inst; Fijar(!_ficha.Fija, activar: true, desdeResumen: inst.Bounds); };
         }
         _tira.Movida += p => { _ajustes.Tira.X = p.X; _ajustes.Tira.Y = p.Y; Guardar(); };
 
@@ -84,7 +84,7 @@ internal sealed class Bandeja : ApplicationContext
             _posIcono = Cursor.Position;
             if (!_ficha.Visible) Mostrar(null);
         };
-        _icono.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Fijar(!_ficha.Fija, activar: true); };
+        _icono.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Fijar(!_ficha.Fija, activar: true, desdeIcono: true); };
 
         _ficha.Movida += p => { _ajustes.Ficha.X = p.X; _ajustes.Ficha.Y = p.Y; Guardar(); };
         _ficha.Cerrar += () => Fijar(false);
@@ -111,7 +111,7 @@ internal sealed class Bandeja : ApplicationContext
 
         if (_ajustes.Barra.Visible) { _barra.Recolocar(null); _barra.Show(); }
         if (_ajustes.Tira.Visible) { _tira.Recolocar(Guardada(_ajustes.Tira.X, _ajustes.Tira.Y)); _tira.Show(); }
-        if (_ajustes.Ficha.Fija) Fijar(true, activar: false);
+        if (_ajustes.Ficha.Fija) Fijar(true, activar: false, usarGuardada: true);
         if (problemaAjustes != null) _icono.ShowBalloonTip(6000, "Agent Fleet Monitor", problemaAjustes, ToolTipIcon.Info);
         LeerSeguro();
     }
@@ -189,7 +189,7 @@ internal sealed class Bandeja : ApplicationContext
         if (_hoverResumenDesde == 0) _raton.Stop();
     }
 
-    void Fijar(bool fijar, bool activar = false)
+    void Fijar(bool fijar, bool activar = false, Rectangle? desdeResumen = null, bool desdeIcono = false, bool usarGuardada = false)
     {
         bool estabaVisible = _ficha.Visible;
         _ficha.FinalizarSesionHover();
@@ -199,10 +199,13 @@ internal sealed class Bandeja : ApplicationContext
         {
             if (!estabaVisible) { _ficha.R.Filtro = _ajustes.Ficha.PestanaInicial; _ficha.R.EquipoFoco = null; }
             _ficha.SiempreEncima = _ajustes.Ficha.SiempreEncima;
-            Rectangle? ancla = _origenHover is { Visible: true } h ? h.Bounds
-                             : _barra.Visible ? _barra.Bounds
-                             : _tira.Visible ? _tira.Bounds : null;
-            _ficha.Recolocar(Cursor.Position, Guardada(_ajustes.Ficha.X, _ajustes.Ficha.Y), encimaDe: ancla);
+            Point? guardada = usarGuardada ? Guardada(_ajustes.Ficha.X, _ajustes.Ficha.Y) : null;
+            Rectangle? ancla = desdeResumen
+                             ?? (desdeIcono || guardada != null ? null
+                                 : _origenHover is { Visible: true } h ? h.Bounds
+                                 : _barra.Visible ? _barra.Bounds
+                                 : _tira.Visible ? _tira.Bounds : null);
+            _ficha.Recolocar(Cursor.Position, guardada, encimaDe: ancla, anclarEmergente: desdeIcono);
             if (!_ficha.Visible) _ficha.Show();
             if (activar) _ficha.Activate();   // Esc y rueda sin tener que pulsarla antes
             _hoverResumenDesde = 0;
