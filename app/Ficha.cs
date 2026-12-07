@@ -30,6 +30,7 @@ internal sealed class Ficha : Flotante
     public event Action? Cerrar;
     public event Action? ActualizarPedido;
     public event Action<string>? FiltroCambiado;
+    public event Action? Interaccion;
 
     const int AnchoBase = 790;
     Rectangle _zonaCerrar;
@@ -37,9 +38,10 @@ internal sealed class Ficha : Flotante
     string? _avisoCopia;
     long _avisoCopiaHasta;
     int _columnas = 1;
+    bool _sesionHover;
 
     /// Tamano elegido en el menu. El que se usa (Zoom) puede ser menor si no cabe.
-    public double ZoomPedido { get; set; } = 1.0;
+    public double ZoomPedido { get; set; } = 1.25;
     int _altoCompuesto;
     Point _ancla;
     Rectangle? _junto;
@@ -66,6 +68,7 @@ internal sealed class Ficha : Flotante
 
     protected override void Pulsado(Point p)
     {
+        Interaccion?.Invoke();
         if (Fija && _zonaCerrar.Contains(p)) { Cerrar?.Invoke(); return; }
         foreach (var (rect, accion) in _botones)
         {
@@ -93,10 +96,78 @@ internal sealed class Ficha : Flotante
         Invalidate();
     }
 
+    /// Abre una sesion hover con geometria congelada (mismo ancho, columnas y alto
+    /// suficiente para las 4 pestanas) para que cambiar de pestana nunca mueva ni
+    /// cierre la ficha debajo del puntero.
+    public void IniciarSesionHover(Point puntero, Rectangle? encimaDe)
+    {
+        _sesionHover = false;
+        _ancla = puntero;
+        _junto = encimaDe;
+        var pantalla = Screen.FromPoint(_ancla);
+        var area = pantalla.WorkingArea;
+        var total = pantalla.Bounds;
+
+        // Calcular Zoom y columnas mirando la vista mas poblada ("todos") para aprovechar el ultrawide
+        string filtroActual = Filtro;
+        Filtro = "todos";
+        Ajustar(area);
+        int maxH = 0;
+        foreach (var f in new[] { "agentes", "todos", "avisos", "red" })
+        {
+            Filtro = f;
+            maxH = Math.Max(maxH, Componer(null));
+        }
+        Filtro = filtroActual;
+
+        _altoCompuesto = Componer(null);
+        int w = S(AnchoBase) * _columnas;
+        int h = Math.Min(maxH, area.Height - S(16));
+        Bounds = PosicionarEmergente(area, total, w, h);
+        _sesionHover = true;
+        Invalidate();
+    }
+
+    public void FinalizarSesionHover() => _sesionHover = false;
+
+    Rectangle PosicionarEmergente(Rectangle area, Rectangle total, int w, int h)
+    {
+        int m = S(8), x, y;
+        if (_junto is { } j)
+        {
+            x = j.Right - w;
+            y = j.Top - h - m >= area.Top ? j.Top - h - m : area.Bottom - h - m;
+        }
+        else if (area.Bottom < total.Bottom) { x = _ancla.X - w / 2; y = area.Bottom - h - m; }
+        else if (area.Top > total.Top) { x = _ancla.X - w / 2; y = area.Top + m; }
+        else if (area.Right < total.Right) { x = area.Right - w - m; y = _ancla.Y - h / 2; }
+        else { x = area.Left + m; y = _ancla.Y - h / 2; }
+        x = Math.Clamp(x, area.Left + m, Math.Max(area.Left + m, area.Right - w - m));
+        y = Math.Clamp(y, area.Top + m, Math.Max(area.Top + m, area.Bottom - h - m));
+        return new Rectangle(x, y, w, h);
+    }
+
     public void Recolocar(Point? puntero, Point? posicionFija = null, Rectangle? encimaDe = null)
     {
         if (puntero is { } p) _ancla = p;
         if (encimaDe is { } r0) _junto = r0;
+
+        // Durante una sesion hover, NO encoger ni mover la ventana al cambiar de pestana:
+        // solo crecer hacia arriba si llega un dato nuevo mas alto.
+        if (_sesionHover && !Fija)
+        {
+            _altoCompuesto = Componer(null);
+            if (_altoCompuesto > Bounds.Height)
+            {
+                var areaH = Screen.FromPoint(Location).WorkingArea;
+                int nuevoH = Math.Min(_altoCompuesto, areaH.Height - S(16));
+                int nuevoY = Math.Max(areaH.Top + S(8), Bounds.Bottom - nuevoH);
+                Bounds = new Rectangle(Bounds.X, nuevoY, Bounds.Width, nuevoH);
+            }
+            Invalidate();
+            return;
+        }
+
         Point? origen = Fija ? (posicionFija ?? (Visible ? Location : null)) : null;
         var pantalla = Screen.FromPoint(origen ?? _ancla);
         var area = pantalla.WorkingArea;
@@ -108,6 +179,7 @@ internal sealed class Ficha : Flotante
 
         if (Fija)
         {
+            // En fija mantenemos Top constante al cambiar de pestana para que las pestanas no salten
             int x = origen?.X ?? area.Right - w - S(12);
             int y = origen?.Y ?? area.Bottom - h - S(12);
             x = Math.Clamp(x, area.Left, Math.Max(area.Left, area.Right - w));
@@ -116,39 +188,47 @@ internal sealed class Ficha : Flotante
         }
         else
         {
-            int m = S(8), x, y;
-            if (_junto is { } j)
-            {
-                x = j.Right - w;
-                y = j.Top - h - m >= area.Top ? j.Top - h - m : area.Bottom - h - m;
-            }
-            else if (area.Bottom < total.Bottom) { x = _ancla.X - w / 2; y = area.Bottom - h - m; }
-            else if (area.Top > total.Top) { x = _ancla.X - w / 2; y = area.Top + m; }
-            else if (area.Right < total.Right) { x = area.Right - w - m; y = _ancla.Y - h / 2; }
-            else { x = area.Left + m; y = _ancla.Y - h / 2; }
-            x = Math.Clamp(x, area.Left + m, Math.Max(area.Left + m, area.Right - w - m));
-            y = Math.Clamp(y, area.Top + m, Math.Max(area.Top + m, area.Bottom - h - m));
-            Bounds = new Rectangle(x, y, w, h);
+            Bounds = PosicionarEmergente(area, total, w, h);
         }
         Invalidate();
     }
 
-    /// Elige columnas (1 o 2) y zoom para que quepa siempre en pantalla.
+    /// Aprovecha el ancho en monitores ultrawide: prefiere 2 o 3 columnas cuando
+    /// 1 columna supera el 60% del alto de la pantalla, antes de reducir el zoom.
     void Ajustar(Rectangle area)
     {
         int margen = 24;
-        foreach (double factor in new[] { 1.0, 0.9, 0.8, 0.72 })
+        int altoPreferido = (int)(area.Height * 0.60);
+        int nEqs = Math.Max(1, (Datos?.Equipos ?? new()).Count(q => q.Recursos != null || q.SshFallando));
+
+        // 1) Zoom pedido (factor 1.0): menor cols que quepa en altoPreferido
+        Zoom = ZoomPedido;
+        int maxCols = Math.Clamp((area.Width - margen) / Math.Max(1, S(AnchoBase)), 1, Math.Min(3, nEqs));
+        for (int cols = 1; cols <= maxCols; cols++)
         {
-            int maxCols = Filtro == "red" ? 1 : 2;
-            for (int cols = 1; cols <= maxCols; cols++)
+            _columnas = cols;
+            if (S(AnchoBase) * cols <= area.Width - margen && Componer(null) <= altoPreferido) return;
+        }
+        // 2) Si 1 columna supero altoPreferido, preferir MAS columnas (maxCols -> 1)
+        // para aprovechar el ancho ultrawide en vez de crear una torre vertical
+        for (int cols = maxCols; cols >= 1; cols--)
+        {
+            _columnas = cols;
+            if (S(AnchoBase) * cols <= area.Width - margen && Componer(null) <= area.Height - margen) return;
+        }
+        // 3) Solo si ni asi cabe, reducir el zoom progresivamente (prefiriendo mas columnas)
+        foreach (double factor in new[] { 0.9, 0.8, 0.72 })
+        {
+            Zoom = ZoomPedido * factor;
+            int mc = Math.Clamp((area.Width - margen) / Math.Max(1, S(AnchoBase)), 1, Math.Min(3, nEqs));
+            for (int cols = mc; cols >= 1; cols--)
             {
-                Zoom = ZoomPedido * factor;
                 _columnas = cols;
                 if (S(AnchoBase) * cols <= area.Width - margen && Componer(null) <= area.Height - margen) return;
             }
         }
         Zoom = ZoomPedido * 0.72;
-        _columnas = 1;
+        _columnas = Math.Clamp((area.Width - margen) / Math.Max(1, S(AnchoBase)), 1, Math.Min(3, nEqs));
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -157,7 +237,7 @@ internal sealed class Ficha : Flotante
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Formato.Fondo);
         int alto = Componer(g);
-        if (alto != _altoCompuesto && Visible) BeginInvoke(() => Recolocar(null));
+        if (Visible && (!_sesionHover || Fija) && alto != _altoCompuesto) BeginInvoke(() => Recolocar(null));
     }
 
     public Bitmap Renderizar(Rectangle? area = null)

@@ -156,6 +156,17 @@ internal abstract class Flotante : Form
         catch { return false; }
     }
 
+    /// True si los iconos de la barra de Windows 11 estan alineados a la izquierda (TaskbarAl == 0).
+    public static bool IconosBarraIzquierda()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+            return k?.GetValue("TaskbarAl") is int v && v == 0;
+        }
+        catch { return false; }
+    }
+
     /// Geometria real de la barra de tareas principal y de TrayNotifyWnd.
     public static (Rectangle barra, Rectangle tray, bool visible)? GeometriaBarraPrincipal()
     {

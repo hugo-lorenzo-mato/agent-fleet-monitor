@@ -7,11 +7,10 @@ using Microsoft.Win32;
 
 namespace PanelEquipos;
 
-/// Icono de la bandeja y orquestador de la barra (Resumen) y la ficha (Ficha).
-/// - Resumen integrado dentro de la barra de tareas de Windows 11 (48 px)
-/// - Retraso de hover (400 ms) para no disparar la ficha al pasar hacia el reloj
-/// - Ocultacion automatica en pantalla completa y con barra auto-oculta
-/// - Cuotas unificadas (incluye 5 h y edad real en Claude vivo y Codex)
+/// Icono de la bandeja y orquestador de:
+///   - _barra: resumen integrado dentro de la barra de Windows 11 (48 px, 1 fila grande en ultrawide)
+///   - _tira : tira flotante movible (independiente, pueden estar ambas abiertas a la vez)
+///   - _ficha: ficha de detalle con pestanas y geometria congelada durante la sesion hover
 internal sealed class Bandeja : ApplicationContext
 {
     const string Distro = "Ubuntu";
@@ -22,24 +21,29 @@ internal sealed class Bandeja : ApplicationContext
 
     readonly NotifyIcon _icono = new();
     readonly Ficha _ficha = new();
-    readonly Resumen _resumen = new();
+    readonly Resumen _barra = new(enBarra: true);
+    readonly Resumen _tira = new(enBarra: false);
     readonly Ajustes _ajustes = Ajustes.Cargar();
     readonly System.Windows.Forms.Timer _refresco = new() { Interval = 60_000 };
     readonly System.Windows.Forms.Timer _raton = new() { Interval = 100 };
     readonly System.Windows.Forms.Timer _pulso = new() { Interval = 1000 };
-    readonly ToolStripMenuItem _menuInicio, _menuFija, _menuResumen, _menuEnBarra;
-    readonly ToolStripMenuItem[] _menuZoom;
+    readonly ToolStripMenuItem _menuInicio, _menuFija, _menuBarra, _menuTira;
+    readonly ToolStripMenuItem[] _menuZoomFicha, _menuZoomTira;
     readonly HashSet<string> _avisados = new();
+
+    IEnumerable<Resumen> Resumenes { get { yield return _barra; yield return _tira; } }
 
     IntPtr _hIcono;
     bool _leyendo;
     long _ultimoMovIcono;
     Point _posIcono;
     long _fueraDesde;
+    long _graciaHasta;
     long _hoverResumenDesde;
+    Resumen? _origenHover;
     long _proxima;
     int _tickPulso;
-    bool _ocultaPorSistema;
+    bool _barraOcultaPorSistema;
 
     public Bandeja()
     {
@@ -47,13 +51,20 @@ internal sealed class Bandeja : ApplicationContext
         menu.Items.Add("Actualizar ahora", null, async (_, _) => await Leer());
         menu.Items.Add(new ToolStripSeparator());
         _menuFija = new ToolStripMenuItem("Ficha fija en pantalla", null, (_, _) => Fijar(!_ficha.Fija));
-        _menuResumen = new ToolStripMenuItem("Resumen en barra", null, (_, _) => VerResumen(!_ajustes.Resumen));
-        _menuEnBarra = new ToolStripMenuItem("Integrado en la barra de Windows", null, (_, _) => CambiarEnBarra(!_ajustes.EnBarra));
-        var tam = new ToolStripMenuItem("Tamaño de la ficha");
-        _menuZoom = new[] { ("Normal", 1.0), ("Grande", 1.25), ("Muy grande", 1.5) }
-            .Select(z => new ToolStripMenuItem(z.Item1, null, (_, _) => CambiarZoom(z.Item2)) { Tag = z.Item2 }).ToArray();
-        tam.DropDownItems.AddRange(_menuZoom);
-        menu.Items.AddRange(new ToolStripItem[] { _menuFija, _menuResumen, _menuEnBarra, tam, new ToolStripSeparator() });
+        _menuBarra = new ToolStripMenuItem("Resumen en la barra de Windows", null, (_, _) => VerBarra(!_ajustes.ResumenBarra));
+        _menuTira = new ToolStripMenuItem("Tira flotante movible", null, (_, _) => VerTira(!_ajustes.ResumenTira));
+
+        var tamFicha = new ToolStripMenuItem("Tamaño de la ficha");
+        _menuZoomFicha = new[] { ("Normal", 1.0), ("Grande", 1.25), ("Muy grande", 1.5) }
+            .Select(z => new ToolStripMenuItem(z.Item1, null, (_, _) => CambiarZoomFicha(z.Item2)) { Tag = z.Item2 }).ToArray();
+        tamFicha.DropDownItems.AddRange(_menuZoomFicha);
+
+        var tamTira = new ToolStripMenuItem("Tamaño de la tira flotante");
+        _menuZoomTira = new[] { ("Normal", 1.0), ("Grande", 1.25), ("Muy grande", 1.5) }
+            .Select(z => new ToolStripMenuItem(z.Item1, null, (_, _) => CambiarZoomTira(z.Item2)) { Tag = z.Item2 }).ToArray();
+        tamTira.DropDownItems.AddRange(_menuZoomTira);
+
+        menu.Items.AddRange(new ToolStripItem[] { _menuFija, _menuBarra, _menuTira, tamFicha, tamTira, new ToolStripSeparator() });
         _menuInicio = new ToolStripMenuItem("Iniciar con Windows", null, (_, _) => CambiarInicio());
         menu.Items.Add(_menuInicio);
         menu.Items.Add(new ToolStripSeparator());
@@ -62,10 +73,11 @@ internal sealed class Bandeja : ApplicationContext
         {
             _menuInicio.Checked = InicioActivo();
             _menuFija.Checked = _ficha.Fija;
-            _menuResumen.Checked = _ajustes.Resumen;
-            _menuEnBarra.Checked = _ajustes.EnBarra;
-            _menuEnBarra.Enabled = _ajustes.Resumen;
-            foreach (var m in _menuZoom) m.Checked = Math.Abs((double)m.Tag! - _ajustes.Zoom) < 0.01;
+            _menuBarra.Checked = _ajustes.ResumenBarra;
+            _menuTira.Checked = _ajustes.ResumenTira;
+            tamTira.Enabled = _ajustes.ResumenTira;
+            foreach (var m in _menuZoomFicha) m.Checked = Math.Abs((double)m.Tag! - _ajustes.Zoom) < 0.01;
+            foreach (var m in _menuZoomTira) m.Checked = Math.Abs((double)m.Tag! - _ajustes.ZoomTira) < 0.01;
         };
 
         _icono.ContextMenuStrip = menu;
@@ -75,10 +87,32 @@ internal sealed class Bandeja : ApplicationContext
 
         _ficha.ZoomPedido = _ajustes.Zoom;
         _ficha.Filtro = string.IsNullOrEmpty(_ajustes.Filtro) ? "agentes" : _ajustes.Filtro;
-        _resumen.EnBarra = _ajustes.EnBarra;
-        _resumen.Zoom = _ajustes.EnBarra ? 1.0 : _ajustes.Zoom;
-        _resumen.ContextMenuStrip = menu;
         _ficha.ContextMenuStrip = menu;
+        _tira.Zoom = _ajustes.ZoomTira;
+
+        foreach (var r in Resumenes)
+        {
+            r.ContextMenuStrip = menu;
+            var inst = r;
+            inst.MouseEnter += (_, _) =>
+            {
+                _origenHover = inst;
+                _hoverResumenDesde = Environment.TickCount64;
+                _raton.Start();
+            };
+            inst.MouseMove += (_, _) =>
+            {
+                if (!_ficha.Visible && _hoverResumenDesde == 0)
+                {
+                    _origenHover = inst;
+                    _hoverResumenDesde = Environment.TickCount64;
+                    _raton.Start();
+                }
+            };
+            inst.MouseLeave += (_, _) => { if (_origenHover == inst) _hoverResumenDesde = 0; };
+            inst.Pulsada += () => { _origenHover = inst; Fijar(!_ficha.Fija); };
+        }
+        _tira.Movida += p => { _ajustes.TiraX = p.X; _ajustes.TiraY = p.Y; _ajustes.Guardar(); };
 
         _icono.MouseMove += (_, _) =>
         {
@@ -88,24 +122,11 @@ internal sealed class Bandeja : ApplicationContext
         };
         _icono.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Fijar(!_ficha.Fija); };
 
-        // Dentro de la barra, retraso de hover (~400 ms) para no abrir la ficha al cruzar hacia el reloj
-        _resumen.MouseEnter += (_, _) =>
-        {
-            _hoverResumenDesde = Environment.TickCount64;
-            _raton.Start();
-        };
-        _resumen.MouseMove += (_, _) =>
-        {
-            if (!_ficha.Visible && _hoverResumenDesde == 0) { _hoverResumenDesde = Environment.TickCount64; _raton.Start(); }
-        };
-        _resumen.MouseLeave += (_, _) => _hoverResumenDesde = 0;
-        _resumen.Pulsada += () => Fijar(!_ficha.Fija);
-        _resumen.Movida += p => { _ajustes.ResumenX = p.X; _ajustes.ResumenY = p.Y; _ajustes.Guardar(); };
-
         _ficha.Movida += p => { _ajustes.FijaX = p.X; _ajustes.FijaY = p.Y; _ajustes.Guardar(); };
         _ficha.Cerrar += () => Fijar(false);
         _ficha.ActualizarPedido += async () => await Leer();
         _ficha.FiltroCambiado += f => { _ajustes.Filtro = f; _ajustes.Guardar(); };
+        _ficha.Interaccion += () => { _fueraDesde = 0; _graciaHasta = Environment.TickCount64 + 650; };
 
         _raton.Tick += (_, _) => VigilarRaton();
         _pulso.Tick += (_, _) => Pulso();
@@ -114,7 +135,8 @@ internal sealed class Bandeja : ApplicationContext
         Programar();
         _pulso.Start();
 
-        if (_ajustes.Resumen) { _resumen.Recolocar(Guardada(_ajustes.ResumenX, _ajustes.ResumenY)); _resumen.Show(); }
+        if (_ajustes.ResumenBarra) { _barra.Recolocar(null); _barra.Show(); }
+        if (_ajustes.ResumenTira) { _tira.Recolocar(Guardada(_ajustes.TiraX, _ajustes.TiraY)); _tira.Show(); }
         if (_ajustes.Fija) Fijar(true);
         _ = Leer();
     }
@@ -123,7 +145,7 @@ internal sealed class Bandeja : ApplicationContext
 
     void Mostrar(Rectangle? desdeResumen)
     {
-        _ficha.Recolocar(Cursor.Position, encimaDe: desdeResumen);
+        _ficha.IniciarSesionHover(Cursor.Position, desdeResumen);
         if (!_ficha.Visible) _ficha.Show();
         _fueraDesde = 0;
         _raton.Start();
@@ -131,17 +153,22 @@ internal sealed class Bandeja : ApplicationContext
 
     void Ocultar()
     {
+        _ficha.FinalizarSesionHover();
         _ficha.Hide();
         if (_hoverResumenDesde == 0) _raton.Stop();
     }
 
     void Fijar(bool fijar)
     {
+        _ficha.FinalizarSesionHover();
         _ficha.Fija = fijar;
         if (_ajustes.Fija != fijar) { _ajustes.Fija = fijar; _ajustes.Guardar(); }
         if (fijar)
         {
-            _ficha.Recolocar(Cursor.Position, Guardada(_ajustes.FijaX, _ajustes.FijaY), encimaDe: _resumen.Visible ? _resumen.Bounds : null);
+            Rectangle? ancla = _origenHover is { Visible: true } h ? h.Bounds
+                             : _barra.Visible ? _barra.Bounds
+                             : _tira.Visible ? _tira.Bounds : null;
+            _ficha.Recolocar(Cursor.Position, Guardada(_ajustes.FijaX, _ajustes.FijaY), encimaDe: ancla);
             if (!_ficha.Visible) _ficha.Show();
             _hoverResumenDesde = 0;
             _raton.Stop();
@@ -149,30 +176,40 @@ internal sealed class Bandeja : ApplicationContext
         else Ocultar();
     }
 
-    void VerResumen(bool ver)
+    void VerBarra(bool ver)
     {
-        _ajustes.Resumen = ver;
+        _ajustes.ResumenBarra = ver;
         _ajustes.Guardar();
-        if (ver) { _ocultaPorSistema = false; _resumen.Recolocar(Guardada(_ajustes.ResumenX, _ajustes.ResumenY)); _resumen.Show(); }
-        else _resumen.Hide();
+        if (ver) { _barraOcultaPorSistema = false; _barra.Recolocar(null); _barra.Show(); }
+        else _barra.Hide();
     }
 
-    void CambiarEnBarra(bool enBarra)
+    void VerTira(bool ver)
     {
-        _ajustes.EnBarra = enBarra;
+        _ajustes.ResumenTira = ver;
         _ajustes.Guardar();
-        _resumen.EnBarra = enBarra;
-        _resumen.Zoom = enBarra ? 1.0 : _ajustes.Zoom;
-        if (_resumen.Visible) _resumen.Recolocar(Guardada(_ajustes.ResumenX, _ajustes.ResumenY));
+        if (ver) { _tira.Recolocar(Guardada(_ajustes.TiraX, _ajustes.TiraY)); _tira.Show(); }
+        else _tira.Hide();
     }
 
-    void CambiarZoom(double z)
+    void CambiarZoomFicha(double z)
     {
         _ajustes.Zoom = z;
         _ajustes.Guardar();
         _ficha.ZoomPedido = z;
-        if (!_ajustes.EnBarra) { _resumen.Zoom = z; if (_resumen.Visible) _resumen.Recolocar(null); }
-        if (_ficha.Visible) _ficha.Recolocar(null);
+        if (_ficha.Visible)
+        {
+            if (_ficha.Fija) _ficha.Recolocar(null);
+            else _ficha.IniciarSesionHover(Cursor.Position, _origenHover is { Visible: true } h ? h.Bounds : null);
+        }
+    }
+
+    void CambiarZoomTira(double z)
+    {
+        _ajustes.ZoomTira = z;
+        _ajustes.Guardar();
+        _tira.Zoom = z;
+        if (_tira.Visible) _tira.Recolocar(null);
     }
 
     void Programar()
@@ -183,14 +220,13 @@ internal sealed class Bandeja : ApplicationContext
         _ficha.Proxima = _proxima;
     }
 
-    /// Cada 1 s vigila pantalla completa / barra auto-oculta y actualiza la ficha si
-    /// esta abierta. La barra integrada solo se reafirma cada 5 s (sin cuenta atras).
     void Pulso()
     {
         _tickPulso++;
-        _resumen.Leyendo = _ficha.Leyendo = _leyendo;
+        _ficha.Leyendo = _leyendo;
+        foreach (var r in Resumenes) r.Leyendo = _leyendo;
 
-        if (_ajustes.Resumen && _ajustes.EnBarra)
+        if (_ajustes.ResumenBarra)
         {
             bool ocultar = Flotante.HayPantallaCompleta();
             if (!ocultar && Flotante.BarraAutoOculta())
@@ -198,27 +234,9 @@ internal sealed class Bandeja : ApplicationContext
                 var geo = Flotante.GeometriaBarraPrincipal();
                 ocultar = geo is null || !geo.Value.visible;
             }
-
-            if (ocultar && _resumen.Visible)
-            {
-                _resumen.Hide();
-                _ocultaPorSistema = true;
-            }
-            else if (!ocultar && _ocultaPorSistema)
-            {
-                _ocultaPorSistema = false;
-                _resumen.Recolocar(null);
-                _resumen.Show();
-            }
-            else if (!ocultar && _resumen.Visible && _tickPulso % 5 == 0)
-            {
-                _resumen.Recolocar(null);
-                _resumen.ReafirmarEncima();
-            }
-        }
-        else if (_resumen.Visible && _tickPulso % 3 == 0)
-        {
-            _resumen.ReafirmarEncima();
+            if (ocultar && _barra.Visible) { _barra.Hide(); _barraOcultaPorSistema = true; }
+            else if (!ocultar && _barraOcultaPorSistema) { _barraOcultaPorSistema = false; _barra.Recolocar(null); _barra.Show(); }
+            else if (!ocultar && _barra.Visible && _tickPulso % 5 == 0) { _barra.Recolocar(null); _barra.ReafirmarEncima(); }
         }
 
         if (_ficha.Visible)
@@ -234,15 +252,15 @@ internal sealed class Bandeja : ApplicationContext
         var p = Cursor.Position;
         bool dentro(Rectangle r) { r.Inflate(6, 6); return r.Contains(p); }
 
-        // Retraso de apertura al pasar el raton sobre la barra integrada
         if (!_ficha.Visible && !_ficha.Fija)
         {
-            if (_hoverResumenDesde > 0 && _resumen.Visible && dentro(_resumen.Bounds))
+            if (_hoverResumenDesde > 0 && _origenHover is { Visible: true } ori && dentro(ori.Bounds))
             {
-                if (ahora - _hoverResumenDesde >= RetrasoHoverMs)
+                long espera = ori.EsBarra ? RetrasoHoverMs : 180;
+                if (ahora - _hoverResumenDesde >= espera)
                 {
                     _hoverResumenDesde = 0;
-                    Mostrar(_resumen.Bounds);
+                    Mostrar(ori.Bounds);
                 }
                 return;
             }
@@ -252,8 +270,10 @@ internal sealed class Bandeja : ApplicationContext
         }
 
         if (_ficha.Fija) { _raton.Stop(); return; }
+        if (ahora < _graciaHasta) { _fueraDesde = 0; return; }
+
         bool sobreFicha = dentro(_ficha.Bounds);
-        bool sobreResumen = _resumen.Visible && dentro(_resumen.Bounds);
+        bool sobreResumen = (_barra.Visible && dentro(_barra.Bounds)) || (_tira.Visible && dentro(_tira.Bounds));
         bool sobreIcono = ahora - _ultimoMovIcono < 250 ||
                           (Math.Abs(p.X - _posIcono.X) <= 1 && Math.Abs(p.Y - _posIcono.Y) <= 1);
 
@@ -265,12 +285,12 @@ internal sealed class Bandeja : ApplicationContext
         }
     }
 
-    // ---- Lectura del recolector -------------------------------------------
     async Task Leer()
     {
         if (_leyendo) return;
         _leyendo = true;
-        _resumen.Leyendo = _ficha.Leyendo = true;
+        _ficha.Leyendo = true;
+        foreach (var r in Resumenes) r.Leyendo = true;
         if (_ficha.Visible) _ficha.Invalidate();
         try
         {
@@ -292,29 +312,32 @@ internal sealed class Bandeja : ApplicationContext
             string json = (await salida).Trim();
             var estado = JsonSerializer.Deserialize<Estado>(json) ?? throw new InvalidDataException("respuesta vacía");
             if (estado.Equipos.Count == 0) throw new InvalidDataException("sin equipos" + ResumenError(await errores));
-            _ficha.Datos = _resumen.Datos = estado;
-            _ficha.Error = _resumen.Error = null;
+            _ficha.Datos = estado;
+            _ficha.Error = null;
+            foreach (var r in Resumenes) { r.Datos = estado; r.Error = null; }
             _ficha.UltimaLectura = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             Avisar(estado);
         }
         catch (Exception ex)
         {
-            _ficha.Error = _resumen.Error = ex.Message;
+            _ficha.Error = ex.Message;
+            foreach (var r in Resumenes) r.Error = ex.Message;
         }
         finally
         {
             _leyendo = false;
-            _resumen.Leyendo = _ficha.Leyendo = false;
+            _ficha.Leyendo = false;
+            foreach (var r in Resumenes) r.Leyendo = false;
             Programar();
             PonerIcono(_ficha.Datos, cargando: false);
             if (_ficha.Visible) _ficha.Recolocar(null);
-            if (_resumen.Visible) _resumen.Recolocar(null);
+            if (_barra.Visible) _barra.Recolocar(null);
+            if (_tira.Visible) _tira.Recolocar(null);
         }
     }
 
     static string ResumenError(string err) => string.IsNullOrWhiteSpace(err) ? "" : ": " + err.Trim().Split('\n')[0];
 
-    // ---- Avisos por encima del 85 % (solo cuotas frescas, incluye 5 h) ----
     void Avisar(Estado e)
     {
         foreach (var (equipo, servicio, cuenta, pct, reset, viejo) in Cuotas(e))
@@ -327,7 +350,6 @@ internal sealed class Bandeja : ApplicationContext
         }
     }
 
-    /// Todas las cuotas conocidas (unificadas con Analisis.PeorClaude/PeorCodex).
     static IEnumerable<(string equipo, string servicio, string cuenta, double pct, long reset, bool viejo)> Cuotas(Estado e)
     {
         foreach (var q in e.Equipos)
@@ -340,7 +362,6 @@ internal sealed class Bandeja : ApplicationContext
         }
     }
 
-    // ---- Icono: la cuota fresca mas alta, en su color ----------------------
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
     [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
     [DllImport("user32.dll")] static extern uint GetDpiForSystem();
@@ -368,8 +389,6 @@ internal sealed class Bandeja : ApplicationContext
         _hIcono = h;
     }
 
-    /// Cuadrado redondeado del color del tramo con la cuota mas alta dentro
-    /// ("…" en gris sin datos, "!" al 100%, redondeo seguro para 99.6%).
     internal static Bitmap DibujarIcono(double? max, int n)
     {
         var bmp = new Bitmap(n, n);
@@ -399,7 +418,6 @@ internal sealed class Bandeja : ApplicationContext
         return bmp;
     }
 
-    // ---- Inicio con Windows -------------------------------------------------
     static bool InicioActivo()
     {
         using var k = Registry.CurrentUser.OpenSubKey(ClaveInicio);
@@ -419,7 +437,8 @@ internal sealed class Bandeja : ApplicationContext
         _raton.Stop();
         _pulso.Stop();
         _icono.Visible = false;
-        _resumen.Close();
+        _barra.Close();
+        _tira.Close();
         _icono.Dispose();
         _ficha.Close();
         if (_hIcono != IntPtr.Zero) DestroyIcon(_hIcono);

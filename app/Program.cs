@@ -13,8 +13,8 @@ internal static class Program
             var datos = System.Text.Json.JsonSerializer.Deserialize<Estado>(File.ReadAllText(args[1]));
             using (var ficha = new Ficha { ZoomPedido = zoom, Datos = datos, UltimaLectura = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 18, Proxima = Environment.TickCount64 + 42_000 })
             using (var bmp = ficha.Renderizar(args.Length > 6 ? new Rectangle(0, 0, int.Parse(args[5]), int.Parse(args[6])) : null)) bmp.Save(args[2], System.Drawing.Imaging.ImageFormat.Png);
-            using (var res = new Resumen { EnBarra = true, Datos = datos })
-            using (var bmp = res.Renderizar()) bmp.Save(args[3], System.Drawing.Imaging.ImageFormat.Png);
+            using (var res = new Resumen(enBarra: true) { Datos = datos })
+            using (var bmp = res.Renderizar(unaFila: true)) bmp.Save(args[3], System.Drawing.Imaging.ImageFormat.Png);
             return;
         }
 
