@@ -2,9 +2,10 @@
 app/bin/
 app/obj/
 app/out/
-# Capturas y datos de prueba (las del README si se suben)
+# Capturas e icono (los del README si se suben)
 *.png
 !docs/capturas/*.png
+!docs/icon.png
 estado*.json
 # Configuración local con datos de la red y rutas personales
 equipos.json

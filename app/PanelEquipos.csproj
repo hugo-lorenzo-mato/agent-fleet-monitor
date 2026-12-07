@@ -8,6 +8,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>PanelEquipos</AssemblyName>
     <RootNamespace>PanelEquipos</RootNamespace>
+    <Product>Agent Fleet Monitor</Product>
+    <AssemblyTitle>Agent Fleet Monitor</AssemblyTitle>
+    <ApplicationIcon>agent-fleet-monitor.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>

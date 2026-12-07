@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon.png" alt="Agent Fleet Monitor" width="128">
+
 # Agent Fleet Monitor
 
 **Cuota de Claude y Codex, sesiones de agentes y salud de cada uno de tus equipos, de un vistazo en la barra de tareas de Windows.**
@@ -39,7 +41,7 @@
 
 ## Qué es
 
-Si trabajas con Claude Code y Codex en varios equipos, cada uno tiene su propia cuenta, su cuota y sus sesiones abiertas. Este panel lo reúne todo en una utilidad de bandeja de Windows (`PanelEquipos.exe`). Cada 60 s lee todos tus equipos y muestra:
+Si trabajas con Claude Code y Codex en varios equipos, cada uno tiene su propia cuenta, su cuota y sus sesiones abiertas. **Agent Fleet Monitor** lo reúne todo en una utilidad de bandeja de Windows (`PanelEquipos.exe`). Cada 60 s lee todos tus equipos y muestra:
 
 - cuánto has consumido de cada cuota y cuándo se reinicia;
 - cuántas sesiones y subagentes están trabajando en cada equipo;
@@ -192,7 +194,7 @@ mkdir -p "/mnt/c/Users/<usuario-windows>/AppData/Local/PanelEquipos"
 cp out/PanelEquipos.exe "/mnt/c/Users/<usuario-windows>/AppData/Local/PanelEquipos/"
 ```
 
-Después, abre `%LOCALAPPDATA%\PanelEquipos\PanelEquipos.exe` y activa «Iniciar con Windows» en su menú.
+Después, abre `%LOCALAPPDATA%\PanelEquipos\PanelEquipos.exe` (puedes crear un acceso directo en el menú Inicio llamado **Agent Fleet Monitor**; el icono `app/agent-fleet-monitor.ico` queda embebido en el `.exe`) y activa «Iniciar con Windows» en su menú.
 
 **Status line de Claude Code** (opcional, en cada equipo; hace que la cuota de Claude llegue en vivo):
 
@@ -265,8 +267,11 @@ agent-fleet-monitor/
 ├── obsidian.sh                  copia el código a una bóveda de Obsidian (opcional)
 ├── statusline/
 │   └── statusline-command.sh    status line de Claude Code
-├── docs/capturas/               imágenes del README (anonimizadas)
+├── docs/
+│   ├── icon.png                 icono de la aplicación
+│   └── capturas/                imágenes del README (anonimizadas)
 └── app/                         PanelEquipos.exe (.NET 8, WinForms)
+    ├── agent-fleet-monitor.ico  icono embebido de la aplicación Windows
     ├── Program.cs               instancia única y modos de captura
     ├── Bandeja.cs               icono, menú, lectura cada 60 s, avisos e inicio con Windows
     ├── Flotante.cs              base de las ventanas: sin marco, escalado y prioridad frente a la barra

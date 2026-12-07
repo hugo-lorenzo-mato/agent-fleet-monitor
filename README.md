@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon.png" alt="Agent Fleet Monitor" width="128">
+
 # Agent Fleet Monitor
 
 **Claude and Codex quotas, agent sessions and machine health across all your computers, at a glance from the Windows taskbar.**
@@ -39,7 +41,7 @@
 
 ## What it is
 
-If you work with Claude Code and Codex on several computers, each one has its own account, its own quota and its own open sessions. This monitor brings all of that into a single Windows tray utility (`PanelEquipos.exe`). Every 60 s it reads all your machines and shows:
+If you work with Claude Code and Codex on several computers, each one has its own account, its own quota and its own open sessions. **Agent Fleet Monitor** brings all of that into a single Windows tray utility (`PanelEquipos.exe`). Every 60 s it reads all your machines and shows:
 
 - how much of each quota you have used, and when it resets;
 - how many sessions and subagents are working on each machine;
@@ -194,7 +196,7 @@ mkdir -p "/mnt/c/Users/<windows-user>/AppData/Local/PanelEquipos"
 cp out/PanelEquipos.exe "/mnt/c/Users/<windows-user>/AppData/Local/PanelEquipos/"
 ```
 
-Then open `%LOCALAPPDATA%\PanelEquipos\PanelEquipos.exe` and enable "Iniciar con Windows" (start with Windows) in its menu.
+Then open `%LOCALAPPDATA%\PanelEquipos\PanelEquipos.exe` (or create a Windows Start Menu shortcut named **Agent Fleet Monitor** — the application icon `app/agent-fleet-monitor.ico` is embedded in the `.exe`) and enable "Iniciar con Windows" (start with Windows) in its menu.
 
 **Claude Code status line** (optional, on each machine; makes Claude's quota arrive live):
 
@@ -267,8 +269,11 @@ agent-fleet-monitor/
 ├── obsidian.sh                  copies the code into an Obsidian vault (optional)
 ├── statusline/
 │   └── statusline-command.sh    Claude Code status line
-├── docs/capturas/               README screenshots (anonymised)
+├── docs/
+│   ├── icon.png                 application icon
+│   └── capturas/                README screenshots (anonymised)
 └── app/                         PanelEquipos.exe (.NET 8, WinForms)
+    ├── agent-fleet-monitor.ico  embedded Windows application icon
     ├── Program.cs               single instance and capture modes
     ├── Bandeja.cs               tray icon, menu, 60 s refresh, alerts and autostart
     ├── Flotante.cs              base window: borderless, scaling, z-order next to the taskbar
