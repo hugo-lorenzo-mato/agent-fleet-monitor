@@ -37,7 +37,10 @@ LIMITE=$((NOW + ${PANEL_PRESUPUESTO:-55}))
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 # La sonda va por stdin: como -EncodedCommand superaria el limite de ~8 KB de
 # la linea de ordenes de Windows. Solo se codifica este arranque minimo.
-PS_BOOT=$(printf '%s' '$s=[Console]::In.ReadToEnd(); Invoke-Expression $s' | iconv -t UTF-16LE | base64 -w0)
+# La sonda corre en un runspace aparte con plazo de 20 s y el proceso termina siempre con
+# [Environment]::Exit: si una consulta CIM, tailscale.exe o wsl.exe se cuelga, el powershell
+# remoto ya no se queda vivo en la sesion 0 de Windows (fuga de ~170 procesos al dia, 13-12-2026).
+PS_BOOT=$(printf '%s' '$s=[Console]::In.ReadToEnd(); $p=[PowerShell]::Create().AddScript($s); $h=$p.BeginInvoke(); if($h.AsyncWaitHandle.WaitOne(20000)){ foreach($x in $p.EndInvoke($h)){ [Console]::Out.WriteLine($x) } }; [Console]::Out.Flush(); [Environment]::Exit(0)' | iconv -t UTF-16LE | base64 -w0)
 
 consulta=
 [ "${1:-}" != --consulta ] || consulta=--consulta
