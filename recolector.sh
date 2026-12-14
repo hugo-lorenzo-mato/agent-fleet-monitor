@@ -37,10 +37,12 @@ LIMITE=$((NOW + ${PANEL_PRESUPUESTO:-55}))
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 # La sonda va por stdin: como -EncodedCommand superaria el limite de ~8 KB de
 # la linea de ordenes de Windows. Solo se codifica este arranque minimo.
-# La sonda corre en un runspace aparte con plazo de 20 s y el proceso termina siempre con
-# [Environment]::Exit: si una consulta CIM, tailscale.exe o wsl.exe se cuelga, el powershell
-# remoto ya no se queda vivo en la sesion 0 de Windows (fuga de ~170 procesos al dia, 13-12-2026).
-PS_BOOT=$(printf '%s' '$s=[Console]::In.ReadToEnd(); $p=[PowerShell]::Create().AddScript($s); $h=$p.BeginInvoke(); if($h.AsyncWaitHandle.WaitOne(20000)){ foreach($x in $p.EndInvoke($h)){ [Console]::Out.WriteLine($x) } }; [Console]::Out.Flush(); [Environment]::Exit(0)' | iconv -t UTF-16LE | base64 -w0)
+# La sonda remota lee su codigo de stdin. Si el cliente corta (timeout) antes de enviar el fin de
+# entrada, OpenSSH de Windows no lo propaga y ReadToEnd espera para siempre: un powershell colgado
+# en la sesion 0 por cada corte (~170 al dia por equipo, 13-14/12/2026). Un vigilante en otro
+# runspace mata el proceso a los 22 s, antes del timeout local de 25 s, pase lo que pase; al
+# terminar bien tambien se mata con Kill(), que no puede quedarse bloqueado como Exit().
+PS_BOOT=$(printf '%s' '$w=[PowerShell]::Create().AddScript('"'"'Start-Sleep -Seconds 22; [Diagnostics.Process]::GetCurrentProcess().Kill()'"'"'); $null=$w.BeginInvoke(); $s=[Console]::In.ReadToEnd(); Invoke-Expression $s; [Console]::Out.Flush(); [Diagnostics.Process]::GetCurrentProcess().Kill()' | iconv -t UTF-16LE | base64 -w0)
 
 consulta=
 [ "${1:-}" != --consulta ] || consulta=--consulta
