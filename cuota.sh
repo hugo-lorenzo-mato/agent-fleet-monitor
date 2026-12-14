@@ -107,7 +107,9 @@ done
 # Codex: procesos de la CLI (sin el app-server). Un hilo TRABAJA si su ultimo
 # evento de turno es task_started; los subagentes son rollouts con
 # source.subagent en su primera linea.
-s_codex=$(ps -eo comm=,args= 2>/dev/null | awk '$1 == "codex" && $0 !~ /app-server/' | wc -l)
+# El app-server se reconoce por su subcomando, no por la ruta: el binario autonomo de Codex vive en
+# ~/.codex/packages/app-server-daemon/... y su `codex exec` tambien debe contarse.
+s_codex=$(ps -eo comm=,args= 2>/dev/null | awk '$1 == "codex" { for (i = 3; i <= NF; i++) if ($i == "app-server") next; n++ } END { print n + 0 }')
 x_act=0; x_ag=0
 if [ "$s_codex" -gt 0 ]; then
   while IFS= read -r -d '' f; do
