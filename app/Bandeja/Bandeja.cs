@@ -23,6 +23,12 @@ internal sealed class Bandeja : ApplicationContext
     readonly Ficha _ficha = new();
     readonly Resumen _barra, _tira;
     readonly HistorialAvisos _historial = new();
+    /// Cuota semanal por cuenta (persistida, para la prevision) y CPU/RAM de 2 h (en memoria).
+    readonly HistorialCuotas _histCuotas = HistorialCuotas.Cargar(HistorialCuotas.RutaPorDefecto);
+    readonly HistorialRecursos _histRecursos = new();
+    bool _histSucio;
+    long _histGuardado;
+    ContextMenuStrip? _menuContextual;
     readonly CancellationTokenSource _cierre = new();
     readonly System.Windows.Forms.Timer _refresco = new() { Interval = 60_000 };
     readonly System.Windows.Forms.Timer _raton = new() { Interval = 100 };
@@ -66,7 +72,10 @@ internal sealed class Bandeja : ApplicationContext
         _icono.Visible = true;
 
         AplicarAjustesFicha();
-        _ficha.ContextMenuStrip = _menu.Menu;
+        // Clic derecho en la ficha: menu del equipo o del aviso bajo el puntero; fuera, el general.
+        _ficha.MenuContextual += (tipo, id, p) => Proteger(() => AbrirMenuContextual(tipo, id, p));
+        _ficha.R.HistCuotas = _histCuotas;
+        _ficha.R.HistRecursos = _histRecursos;
         foreach (var r in Resumenes)
         {
             r.ContextMenuStrip = _menu.Menu;
@@ -311,8 +320,13 @@ internal sealed class Bandeja : ApplicationContext
         }
         if (_barra.Visible && _tickPulso % 5 == 0) { _barra.Recolocar(null); _barra.ReafirmarEncima(); }
 
-        // La antigüedad de las cuotas cambia con el reloj aunque no haya lecturas.
-        if (_tickPulso % 30 == 0) Reevaluar();
+        // La antigüedad de las cuotas cambia con el reloj aunque no haya lecturas,
+        // y los silencios vencen solos.
+        if (_tickPulso % 30 == 0)
+        {
+            if (Silencios.Limpiar(_ajustes.Silenciados, RelojSistema.Instancia.Ahora)) Guardar();
+            Reevaluar();
+        }
 
         // Solo se repinta lo que muestra un tiempo que cambia cada segundo.
         if (_tira.Visible && _tira.MuestraCuentaAtras) _tira.Invalidate();
@@ -347,7 +361,8 @@ internal sealed class Bandeja : ApplicationContext
         }
 
         if (_ficha.Fija) { _raton.Stop(); return; }
-        if (ahora < _graciaHasta) { _fueraDesde = 0; return; }
+        // Con un menu contextual abierto la ficha emergente no se cierra.
+        if (ahora < _graciaHasta || _menuContextual is { Visible: true } || _menu.Menu.Visible) { _fueraDesde = 0; return; }
 
         bool sobreFicha = dentro(_ficha.Bounds);
         bool sobreResumen = (_barra.Visible && dentro(_barra.Bounds)) || (_tira.Visible && dentro(_tira.Bounds));
@@ -385,6 +400,9 @@ internal sealed class Bandeja : ApplicationContext
             if (_cerrando) return;
             _datos = estado;
             _error = null;
+            _histRecursos.Registrar(estado);
+            _histSucio |= _histCuotas.Registrar(estado, RelojSistema.Instancia.Ahora);
+            GuardarHistorial(forzar: false);
             Reevaluar();
             _notificador.Procesar(_avisos, _ajustes.Globos);
         }
@@ -416,7 +434,7 @@ internal sealed class Bandeja : ApplicationContext
     /// Una sola evaluacion de avisos para todas las superficies y el icono.
     void Reevaluar()
     {
-        _avisos = Avisos.Evaluar(_datos, _ajustes.Umbrales, _historial, RelojSistema.Instancia);
+        _avisos = Avisos.Evaluar(_datos, _ajustes.Umbrales, _historial, RelojSistema.Instancia, _ajustes.Silenciados);
         _ficha.R.Datos = _datos;
         _ficha.R.Avisos = _avisos;
         _ficha.R.Error = _error;
@@ -426,6 +444,78 @@ internal sealed class Bandeja : ApplicationContext
     }
 
     void PonerIcono() => _dibujoIcono.Poner(_datos, _avisos, gris: _datos is null);
+
+    /// Guarda el historial de cuotas como mucho cada 5 min (o al salir).
+    void GuardarHistorial(bool forzar)
+    {
+        long ahora = RelojSistema.Instancia.Ahora;
+        if (!_histSucio || (!forzar && ahora - _histGuardado < 300)) return;
+        if (_histCuotas.Guardar(HistorialCuotas.RutaPorDefecto)) { _histSucio = false; _histGuardado = ahora; }
+    }
+
+    // ---- Menus contextuales de la ficha -----------------------------------------
+    void AbrirMenuContextual(string? tipo, string? id, Point pantalla)
+    {
+        ContextMenuStrip? m = null;
+        if (tipo == "equipo" && _datos?.Equipos.FirstOrDefault(q => q.Nombre == id) is { } q) m = MenuEquipo(q);
+        else if (tipo == "aviso" && _avisos.Todos.FirstOrDefault(a => a.Clave == id) is { } a) m = MenuAviso(a);
+        if (m is null) { _menu.Menu.Show(pantalla); return; }
+        _menuContextual?.Dispose();
+        _menuContextual = m;
+        m.Closed += (_, _) => _ficha.BeginInvoke(() => { if (_menuContextual == m) _menuContextual = null; m.Dispose(); });
+        m.Show(pantalla);
+    }
+
+    ContextMenuStrip MenuEquipo(Equipo q) => MenusFicha.Equipo(q,
+        cerrar: (nombre, n) => CerrarColgados(nombre, n),
+        copiar: texto => Proteger(() => { _ficha.R.CopiarTexto(texto); _ficha.Invalidate(); }));
+
+    ContextMenuStrip MenuAviso(Aviso a) => MenusFicha.Aviso(a, RelojSistema.Instancia.Ahora,
+        quitar: clave => Proteger(() => { Silencios.Quitar(_ajustes.Silenciados, clave); Guardar(); Reevaluar(); }),
+        silenciar: (clave, horas) => Proteger(() =>
+        {
+            Silencios.Silenciar(_ajustes.Silenciados, clave, horas, RelojSistema.Instancia.Ahora);
+            Guardar();
+            Reevaluar();
+        }));
+
+    /// Cierra los PowerShell colgados de un equipo (accion.sh), tras confirmarlo.
+    async void CerrarColgados(string nombre, int n)
+    {
+        try
+        {
+            DialogResult r;
+            using (var dueno = new Form { TopMost = true, ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None,
+                                          StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), Size = new Size(1, 1) })
+            {
+                dueno.Show();
+                r = MessageBox.Show(dueno,
+                    $"¿Cerrar {n} PowerShell colgados en {nombre}?\n\n" +
+                    "Solo se cierran los powershell.exe de la sesión 0 con más de 10 min cuyo cmd.exe padre ya no tiene padre vivo, " +
+                    "ese cmd.exe y sus conhost.exe. Ningún otro proceso.",
+                    "Agent Fleet Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            }
+            if (r != DialogResult.Yes || _cerrando) return;
+            var res = await ClienteRecolector.Accion(_ajustes.Distro, "cerrar-colgados", nombre, _cierre.Token);
+            if (_cerrando) return;
+            if (res["ok"]?.GetValue<bool>() == true)
+            {
+                int cerrados = res["cerrados"]?.GetValue<int>() ?? 0, fallidos = res["fallidos"]?.GetValue<int>() ?? 0;
+                int colgados = res["colgados"]?.GetValue<int>() ?? 0;
+                string t = $"{PanelEquipos.Texto.Plural(colgados, "PowerShell colgado", "PowerShell colgados")} · {cerrados} procesos cerrados"
+                    + (fallidos > 0 ? $" · {fallidos} no se pudieron cerrar" : "");
+                _icono.ShowBalloonTip(6000, nombre, t, fallidos > 0 ? ToolTipIcon.Warning : ToolTipIcon.Info);
+            }
+            else
+                _icono.ShowBalloonTip(6000, nombre, "No se pudieron cerrar: " + (res["error"]?.GetValue<string>() ?? "error desconocido"), ToolTipIcon.Warning);
+            LeerSeguro();
+        }
+        catch (OperationCanceledException) when (_cierre.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_cerrando) _icono.ShowBalloonTip(6000, nombre, "No se pudieron cerrar: " + ex.Message, ToolTipIcon.Warning);
+        }
+    }
 
     static bool InicioActivo()
     {
@@ -451,6 +541,8 @@ internal sealed class Bandeja : ApplicationContext
         SystemEvents.DisplaySettingsChanged -= AlCambiarPantallas;
         foreach (var t in new[] { _refresco, _raton, _pulso }) { t.Stop(); t.Dispose(); }
         _preferencias?.Close();
+        GuardarHistorial(forzar: true);
+        _menuContextual?.Dispose();
         _icono.Visible = false;
         _barra.Close();
         _tira.Close();

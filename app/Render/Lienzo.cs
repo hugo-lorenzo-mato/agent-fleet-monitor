@@ -5,6 +5,9 @@ namespace PanelEquipos;
 /// Zona clicable producida al componer (botones pintados, filas de avisos…).
 internal readonly record struct Zona(Rectangle Rect, Action Accion);
 
+/// Zona con menu contextual (clic derecho): un equipo o un aviso.
+internal readonly record struct ZonaMenu(Rectangle Rect, string Tipo, string Id);
+
 /// Metricas reales de tinta (medidas sobre el renderizado GDI de "H0") para
 /// alinear distintas fuentes por su linea base real y centrar opticamente.
 internal readonly record struct MetricaFuente(int Top, int Base, int CapH);
@@ -125,6 +128,7 @@ internal sealed class Lienzo
     public bool Pinta => G != null;
     public Color FondoTexto { get; set; }
     public List<Zona> Zonas { get; } = new();
+    public List<ZonaMenu> ZonasMenu { get; } = new();
 
     /// Desplazamiento vertical aplicado a las zonas (contenido con scroll) y
     /// recorte de las zonas a la parte visible.
@@ -240,6 +244,23 @@ internal sealed class Lienzo
         r.Offset(0, DesplazamientoY);
         if (RecorteZonas is Rectangle rec) r = Rectangle.Intersect(r, rec);
         if (r.Width > 0 && r.Height > 0) Zonas.Add(new Zona(r, accion));
+    }
+
+    /// Registra una zona con menu contextual (clic derecho).
+    public void Menu(Rectangle r, string tipo, string id)
+    {
+        if (G is null) return;
+        r.Offset(0, DesplazamientoY);
+        if (RecorteZonas is Rectangle rec) r = Rectangle.Intersect(r, rec);
+        if (r.Width > 0 && r.Height > 0) ZonasMenu.Add(new ZonaMenu(r, tipo, id));
+    }
+
+    /// Linea quebrada fina (mini-graficas).
+    public void Polilinea(Color c, PointF[] puntos, float grosor = 1f)
+    {
+        if (G is null || puntos.Length < 2) return;
+        using var p = new Pen(c, grosor) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
+        G.DrawLines(p, puntos);
     }
 
     /// Pastilla con texto (insignias): devuelve su ancho.

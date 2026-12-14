@@ -29,7 +29,8 @@ public static class EstadoEjemplo
                     Nombre = "Portátil", Acceso = "local", Sonda = "ok", UbuntuActivo = true, Lectura = ahora - 20, LecturaActual = true,
                     Tailscale = new Tailscale { Online = true, Propio = true, Ip = "100.64.0.1" },
                     Recursos = R(23, 32, 14, 1000, 420),
-                    Sesiones = new Sesiones { Claude = 3, ClaudeActivas = 2, ClaudeAgentes = 1, Codex = 1, CodexActivas = 1 },
+                    Sesiones = new Sesiones { Claude = 3, ClaudeActivas = 2, ClaudeAgentes = 1, Codex = 1, CodexActivas = 1, ClaudeOlvidadas = 1, ClaudeOlvidadaS = 2 * 86400 + 3600 },
+                    Tmux = new Tmux { Ubuntu = 1 },
                     Claude = new CuentaClaude
                     {
                         Email = "claude1@example.com", Plan = "Max",
@@ -43,6 +44,7 @@ public static class EstadoEjemplo
                     Tailscale = new Tailscale { Online = true, Ip = "100.64.0.2", Direccion = "192.168.1.20:41641" },
                     Recursos = R(12, 64, 5, 2000, 900, new Gpu { Nombre = "GPU", Pct = 35, VramUsada = 9.5, VramTot = 24, Temp = 61, Dedicada = true }),
                     Sesiones = new Sesiones { Codex = 2, CodexActivas = 0 },
+                    Midiendo = true,
                     Codex = new CuentaCodex
                     {
                         Email = "codex1@example.com", Plan = "plus",

@@ -17,6 +17,12 @@ internal sealed class Ficha : Flotante
 
     public event Action? Cerrar;
     public event Action? Interaccion;
+    /// Clic derecho (o boton pintado que pide menu): tipo e id de la zona («equipo»,
+    /// «aviso») o null fuera de ellas, y el punto en pantalla donde abrirlo.
+    public event Action<string?, string?, Point>? MenuContextual;
+
+    List<ZonaMenu> _zonasMenu = new();
+    Point _ultimoClic;
 
     bool _fija;
     public bool Fija
@@ -43,6 +49,7 @@ internal sealed class Ficha : Flotante
         KeyPreview = true;
         R.Cerrar = () => Cerrar?.Invoke();
         R.CambioVista = () => { _scroll = 0; Recolocar(null); };
+        R.AbrirMenu = (tipo, id) => MenuContextual?.Invoke(tipo, id, PointToScreen(_ultimoClic));
         R.Copiar = t =>
         {
             try { Clipboard.SetText(t); return true; }
@@ -55,8 +62,19 @@ internal sealed class Ficha : Flotante
 
     protected override void Pulsado(Point p)
     {
+        _ultimoClic = p;
         Interaccion?.Invoke();
         base.Pulsado(p);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Right) return;
+        Interaccion?.Invoke();
+        // La zona mas interna (registrada la ultima) manda.
+        var z = _zonasMenu.LastOrDefault(z => z.Rect.Contains(e.Location));
+        MenuContextual?.Invoke(z.Tipo, z.Id, PointToScreen(e.Location));
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -256,6 +274,7 @@ internal sealed class Ficha : Flotante
         var l = new Lienzo(g, Escala, Fuentes, Formato.Fondo);
         var (cab, total) = R.Componer(l, _scroll, ClientSize.Height);
         Zonas = l.Zonas;
+        _zonasMenu = l.ZonasMenu;
         _altoCab = cab;
 
         // Barra de desplazamiento fina cuando el contenido no cabe.

@@ -79,6 +79,21 @@ public static class Texto
 
     public static string Plural(int n, string s, string p) => n == 1 ? $"1 {s}" : $"{n} {p}";
 
+    /// Marca de sesiones olvidadas: «1 olvidada · 2 d», «3 olvidadas · 26 h».
+    public static string Olvidadas(int n, long edad) =>
+        $"{Plural(n, "olvidada", "olvidadas")}" + (edad > 0 ? $" · {Edad(edad)}" : "");
+
+    /// "hoy 18:00", "mañana 09:00", "jue 18:00" (dentro de la semana) o como Cuando.
+    public static string DiaHora(long epoch, long ahora)
+    {
+        var t = DateTimeOffset.FromUnixTimeSeconds(epoch).ToLocalTime();
+        var hoy = DateTimeOffset.FromUnixTimeSeconds(ahora).ToLocalTime().Date;
+        if (t.Date == hoy) return $"hoy {t:HH:mm}";
+        if (t.Date == hoy.AddDays(1)) return $"mañana {t:HH:mm}";
+        if (t.Date > hoy && t.Date < hoy.AddDays(7)) return $"{t.ToString("ddd", Es).TrimEnd('.')} {t:HH:mm}";
+        return Cuando(epoch, ahora);
+    }
+
     /// Lista legible: "A", "A y B", "A, B y C".
     public static string Lista(IReadOnlyList<string> l) => l.Count switch
     {

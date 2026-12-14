@@ -13,7 +13,12 @@ internal static class Capturas
         var datos = Estado.Leer(File.ReadAllText(estadoJson));
         if (datos != null) Anonimizar(datos);
         var ajustes = new Ajustes();
-        var avisos = Avisos.Evaluar(datos, ajustes.Umbrales, null, RelojSistema.Instancia);
+        // Todo se dibuja a la hora de la lectura (20 s despues), como si la app la acabara de recibir.
+        var reloj = new RelojFijo(datos is { Generado: > 0 } ? datos.Generado + 20 : RelojSistema.Instancia.Ahora);
+        var avisos = Avisos.Evaluar(datos, ajustes.Umbrales, null, reloj);
+        // Historiales sinteticos (la captura no tiene horas de uso real detras): mini-graficas y prevision.
+        var histRecursos = SerieRecursos(datos, reloj.Ahora);
+        var histCuotas = SerieCuotas(datos, reloj.Ahora);
         long proxima = Environment.TickCount64 + 42_000;
         string Ruta(string n) => Path.Combine(carpeta, n);
         using var fuentes = new Fuentes();
@@ -22,6 +27,7 @@ internal static class Capturas
         {
             Datos = datos, Avisos = avisos, Contenido = ajustes.Contenido, Umbrales = ajustes.Umbrales,
             EnBarra = barra, Clara = false, Alto = barra ? 46 : 0, Disposicion = d, AnchoMaximo = 1800, ProximaTick = proxima,
+            Ahora = reloj.Ahora,
         };
 
         // 1) Resumen integrado en la barra de 48 px (cápsulas)
@@ -31,11 +37,16 @@ internal static class Capturas
         Guardar(Iconos(), Ruta("02-icono-bandeja.png"));
 
         // 3-6) Ficha: tamaños, 2 columnas en una pantalla ultrapanorámica y fija
-        Bitmap Ficha(double zoom, bool fija, Rectangle? area, string filtro, EstiloFicha estilo = EstiloFicha.Tarjetas)
+        Bitmap Ficha(double zoom, bool fija, Rectangle? area, string filtro, EstiloFicha estilo = EstiloFicha.Tarjetas,
+            ResultadoAvisos? conAvisos = null, bool infoAbierta = false)
         {
             using var f = new Ficha { ZoomPedido = zoom };
             f.R.Datos = datos;
-            f.R.Avisos = avisos;
+            f.R.Avisos = conAvisos ?? avisos;
+            f.R.AhoraFijo = reloj.Ahora;
+            f.R.HistRecursos = histRecursos;
+            f.R.HistCuotas = histCuotas;
+            f.R.InfoAbierta = f.R.MisionAbierta = infoAbierta;
             f.R.Estilo = estilo;
             f.R.ProximaTick = proxima;
             f.R.OcultarCorreos = true;
@@ -56,6 +67,73 @@ internal static class Capturas
 
         // 9) Pestaña Avisos
         Guardar(Marco(Ficha(1.0, false, null, "avisos")), Ruta("09-avisos.png"));
+
+        // 10) Novedades de la ficha: mini-graficas, «midiendo», sesiones olvidadas,
+        //     prevision de agotamiento y linea de pendientes de la mision.
+        Guardar(Marco(Ficha(1.25, false, null, "agentes")), Ruta("10-ficha-novedades.png"));
+
+        // 11) Pestaña Avisos con un aviso silenciado y las secciones Info desplegadas.
+        var silencios = new Dictionary<string, long>();
+        if (avisos.Activos.FirstOrDefault() is { } primero) Silencios.Silenciar(silencios, primero.Clave, 8, reloj.Ahora);
+        var conSilencio = Avisos.Evaluar(datos, ajustes.Umbrales, null, reloj, silencios);
+        Guardar(Marco(Ficha(1.0, false, null, "avisos", conAvisos: conSilencio, infoAbierta: true)), Ruta("11-avisos-silenciar.png"));
+
+        // 12-13) Menus contextuales de un equipo y de un aviso (sin acciones).
+        var equipo = datos?.Equipos.FirstOrDefault(q => (q.Recursos?.Colgados ?? 0) > 0 && q.SshAlias != null)
+                     ?? datos?.Equipos.FirstOrDefault(q => q.SshAlias != null);
+        if (equipo != null) Guardar(MenuBitmap(MenusFicha.Equipo(equipo, null, null)), Ruta("12-menu-equipo.png"));
+        if (conSilencio.Todos.FirstOrDefault() is { } aviso)
+            Guardar(MenuBitmap(MenusFicha.Aviso(aviso, reloj.Ahora, null, null)), Ruta("13-menu-aviso.png"));
+    }
+
+    /// CPU y RAM de las 2 h anteriores a la lectura: un paseo suave que acaba en el valor real.
+    static HistorialRecursos SerieRecursos(Estado? e, long ahora)
+    {
+        var h = new HistorialRecursos();
+        if (e is null) return h;
+        var rnd = new Random(7);
+        var eqs = e.Equipos.Where(q => q.Recursos != null).ToList();
+        var cpu = eqs.ToDictionary(q => q.Nombre, q => q.Recursos!.Cpu ?? 10);
+        for (int i = 120; i >= 0; i--)
+        {
+            var paso = new Estado { Generado = ahora - 20 - i * 60L };
+            foreach (var q in eqs)
+            {
+                var r = q.Recursos!;
+                double c = i == 0 ? r.Cpu ?? 0 : Math.Clamp(cpu[q.Nombre] * 0.7 + (r.Cpu ?? 10) * 0.3 + (rnd.NextDouble() - 0.45) * 18, 1, 100);
+                cpu[q.Nombre] = c;
+                double ram = (r.RamPct ?? 50) - i * 0.06 + Math.Sin(i / 9.0) * 2;
+                double tot = r.RamTot ?? 16;
+                paso.Equipos.Add(new Equipo { Nombre = q.Nombre, Recursos = new Recursos { Cpu = c, RamTot = tot, RamLibre = tot * (1 - Math.Clamp(ram, 1, 100) / 100) } });
+            }
+            h.Registrar(paso);
+        }
+        return h;
+    }
+
+    /// Lecturas de las ultimas 8 h de la primera cuenta con margen hasta el reinicio,
+    /// a un ritmo que la agotaria a mitad de camino: asi se ve «a este ritmo, se agota …».
+    static HistorialCuotas SerieCuotas(Estado? e, long ahora)
+    {
+        var h = new HistorialCuotas();
+        var cuentas = (e?.Equipos ?? new()).SelectMany(q => new[]
+        {
+            (servicio: "Claude", correo: q.Claude?.Email, v: q.Claude?.Semanal),
+            (servicio: "Codex", correo: q.Codex?.Email, v: q.Codex?.Semanal),
+        });
+        foreach (var (servicio, correo, v) in cuentas)
+        {
+            if (correo is null || v?.Pct is not double pct || v.Reset is not long reset || pct is < 20 or > 90 || reset - ahora < 36 * 3600) continue;
+            double ritmo = (100 - pct) / ((reset - ahora) / 2.0 / 3600);   // %/h
+            string clave = HistorialCuotas.Clave(servicio, correo);
+            for (int i = 16; i >= 0; i--)
+            {
+                long at = ahora - 60 - i * 1800L;
+                h.Registrar(clave, new Ventana { Pct = Math.Max(0, pct - ritmo * i / 2.0), At = at, Reset = reset }, at);
+            }
+            break;
+        }
+        return h;
     }
 
     /// Las capturas se publican: fuera nombres de equipos, correos, nodo de
@@ -87,6 +165,27 @@ internal static class Capturas
             if (q.Recursos?.Salida is { Length: > 0 }) q.Recursos.Salida = "exit-node";
             if (q.Claude != null) q.Claude.Email = Correo(q.Claude.Email, "claude");
             if (q.Codex != null) q.Codex.Email = Correo(q.Codex.Email, "codex");
+            // La mision es privada: se conserva que secciones siguen pendientes, no su texto.
+            if (q.Pendientes != null)
+            {
+                q.Pendientes.Archivo = "PENDIENTES.md";
+                string[] titulos =
+                {
+                    "Decisión pendiente sobre el entorno de pruebas",
+                    "Elegir entre dos opciones para el despliegue",
+                    "Un caso límite: ¿lo replico o hago una excepción?",
+                    "Revisar un requisito antes de publicarlo",
+                    "Para tu información: un cambio de proceso",
+                    "Confirmar una configuración antes de activarla",
+                };
+                int k = 0;
+                foreach (var sec in q.Pendientes.Secciones)
+                {
+                    bool pendiente = Pendientes.EsPendiente(sec);
+                    sec.Titulo = pendiente ? titulos[k++ % titulos.Length] : "(Hecho) Tarea cerrada";
+                    sec.Inicio = "";
+                }
+            }
         }
     }
 
@@ -158,7 +257,12 @@ internal static class Capturas
     {
         using var mb = new MenuBandeja(null);
         mb.Sincronizar(fija: false, barra: true, tira: false, inicio: true);
-        var menu = mb.Menu;
+        return MenuBitmap(mb.Menu, liberar: false);
+    }
+
+    static Bitmap MenuBitmap(ContextMenuStrip menu, bool liberar = true)
+    {
+        using var _ = liberar ? menu : null;
         menu.Opacity = 0;
         var lejos = new Point(SystemInformation.VirtualScreen.Right - 1, SystemInformation.VirtualScreen.Bottom - 1);
         menu.Show(lejos);

@@ -247,25 +247,30 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             string det = it.Problema is string pr ? pr + (it.ProblemasExtra > 0 && !m.Comp ? $" +{it.ProblemasExtra}" : "")
                        : it.RecursosTexto ?? "OK";
             Color dc = prob ? acento : p.Tenue;
+            string? mide2 = it.Midiendo && !m.Comp ? "midiendo" : null;
+            int wM = mide2 is null ? 0 : sep + l.Ancho(mide2, m.Tag);
             int w;
             if (m.Una)
             {
-                w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep + l.Ancho(det, m.Val) + m.PadX;
+                w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + wM + sep + l.Ancho(det, m.Val) + m.PadX;
                 Marco(l, m, bg, bd, prob ? acento : null, x, w);
                 l.FondoTexto = bg;
                 int yBase = l.BaseEnCentro(m.Nom, yMid);
                 l.Punto(dot, x + m.PadX, yMid - dd / 2, dd);
                 l.Texto(nombre, m.Nom, prob ? acento : p.Txt, x + m.PadX + dsep, l.YEnBase(m.Nom, yBase));
-                l.Texto(det, m.Val, dc, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep, l.YEnBase(m.Val, yBase));
+                if (mide2 != null) l.Texto(mide2, m.Tag, p.Tenue, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep, l.YEnBase(m.Tag, yBase));
+                l.Texto(det, m.Val, dc, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + wM + sep, l.YEnBase(m.Val, yBase));
             }
             else
             {
-                w = m.PadX + Math.Max(dsep + l.Ancho(nombre, m.Nom), l.Ancho(det, m.Val)) + m.PadX;
+                w = m.PadX + Math.Max(dsep + l.Ancho(nombre, m.Nom) + wM, l.Ancho(det, m.Val)) + m.PadX;
                 Marco(l, m, bg, bd, prob ? acento : null, x, w);
                 l.FondoTexto = bg;
                 var (y1, y2) = CentrarDosFilas(capY, capH, m.Nom.Height, m.Val.Height);
                 l.Punto(dot, x + m.PadX, y1 + (m.Nom.Height - dd) / 2, dd);
                 l.Texto(nombre, m.Nom, prob ? acento : p.Txt, x + m.PadX + dsep, y1);
+                if (mide2 != null)
+                    l.Texto(mide2, m.Tag, p.Tenue, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep, l.YEnBase(m.Tag, l.BaseEnCentro(m.Nom, y1 + m.Nom.Height / 2)));
                 l.Texto(det, m.Val, dc, x + m.PadX, y2);
             }
             l.FondoTexto = p.Fondo;
@@ -273,6 +278,7 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         }
 
         // Caso 3: equipo con agentes conectado
+        string? mide = it.Midiendo && !m.Comp ? "midiendo" : null;
         var segs = new List<(string t, Font f, Color c)>();
         void Add(string etiqueta, string corta, Color lc, CuotaDom? d)
         {
@@ -302,7 +308,8 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             int wProb = probTxt is null ? 0 : sep + l.Ancho(probTxt, m.Tag) + l.S(12);
             int wQ = segs.Sum(z => l.Ancho(z.t, z.f));
             int wAct = actTxt is null ? 0 : sep + l.Ancho(actTxt, m.Tag) + l.S(12);
-            int w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + wProb + l.S(10) + wQ + wAct + m.PadX;
+            int wMide = mide is null ? 0 : sep + l.Ancho(mide, m.Tag);
+            int w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + wMide + wProb + l.S(10) + wQ + wAct + m.PadX;
             Marco(l, m, bg, bd, prob ? acento : null, x, w);
             l.FondoTexto = bg;
             int yBase = l.BaseEnCentro(m.Nom, yMid);
@@ -311,6 +318,7 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             xc += dsep;
             l.Texto(nombre, m.Nom, p.Txt, xc, l.YEnBase(m.Nom, yBase));
             xc += l.Ancho(nombre, m.Nom);
+            if (mide != null) { l.Texto(mide, m.Tag, p.Tenue, xc + sep, l.YEnBase(m.Tag, yBase)); xc += wMide; }
             if (probTxt != null) xc += sep + Insignia(l, m, probTxt, probFg, probBg, xc + sep, yMid, bg);
             xc += l.S(10);
             foreach (var (t, f, col) in segs)
@@ -329,7 +337,8 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             bool arribaEsProb = probTxt != null;
             if (arribaEsProb && actTxt != null && !m.Comp) segs.Add(($"  · {actTxt}", m.Tag, p.Txt));
             int wBadge = arriba is null ? 0 : l.Ancho(arriba, m.Tag) + l.S(10);
-            int wTop = dsep + l.Ancho(nombre, m.Nom) + (wBadge > 0 ? sep + wBadge : 0);
+            int wMide = mide is null ? 0 : sep + l.Ancho(mide, m.Tag);
+            int wTop = dsep + l.Ancho(nombre, m.Nom) + wMide + (wBadge > 0 ? sep + wBadge : 0);
             int wBot = segs.Sum(z => l.Ancho(z.t, z.f));
             int w = m.PadX + Math.Max(wTop, wBot) + m.PadX;
             Marco(l, m, bg, bd, prob ? acento : null, x, w);
@@ -344,6 +353,8 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             int yBaseBot = l.BaseEnCentro(m.Val, yMidBot);
             l.Punto(dot, x + m.PadX, yMidTop - dd / 2, dd);
             l.Texto(nombre, m.Nom, p.Txt, x + m.PadX + dsep, l.YEnBase(m.Nom, yBaseTop));
+            if (mide != null)
+                l.Texto(mide, m.Tag, p.Tenue, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep, l.YEnBase(m.Tag, yBaseTop));
             if (arriba != null && l.Pinta)
             {
                 int bx = x + w - m.PadX - wBadge;

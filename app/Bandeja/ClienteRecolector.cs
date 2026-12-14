@@ -49,5 +49,45 @@ internal static class ClienteRecolector
         return estado;
     }
 
+    /// accion.sh, relativo al HOME de Linux (--cd ~): asi los argumentos (nombres
+    /// con espacios o tildes) viajan sin comillas incrustadas.
+    public const string Acciones = ".local/share/panel-equipos/accion.sh";
+    public static readonly TimeSpan LimiteAccion = TimeSpan.FromSeconds(90);
+
+    /// Ejecuta una accion sobre un equipo (accion.sh) y devuelve su JSON.
+    public static async Task<System.Text.Json.Nodes.JsonObject> Accion(string distro, string accion, string equipo, CancellationToken cierre)
+    {
+        var psi = new ProcessStartInfo("wsl.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (var a in new[] { "-d", distro, "--cd", "~", "--exec", "bash", Acciones, accion, equipo }) psi.ArgumentList.Add(a);
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("no se pudo lanzar wsl.exe");
+        var salida = proc.StandardOutput.ReadToEndAsync(cierre);
+        var errores = proc.StandardError.ReadToEndAsync(cierre);
+        using var limite = CancellationTokenSource.CreateLinkedTokenSource(cierre);
+        limite.CancelAfter(LimiteAccion);
+        try { await proc.WaitForExitAsync(limite.Token); }
+        catch (OperationCanceledException)
+        {
+            try { proc.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            cierre.ThrowIfCancellationRequested();
+            throw new TimeoutException($"la acción tardó más de {LimiteAccion.TotalSeconds:0} s");
+        }
+        string linea = (await salida).Split('\n').Select(z => z.Trim()).LastOrDefault(z => z.StartsWith('{')) ?? "";
+        string err = await errores;
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(linea) is System.Text.Json.Nodes.JsonObject o) return o;
+        }
+        catch (System.Text.Json.JsonException) { }
+        throw new InvalidDataException($"respuesta no válida de accion.sh (código {proc.ExitCode}){Resumir(err)}");
+    }
+
     static string Resumir(string err) => string.IsNullOrWhiteSpace(err) ? "" : ": " + err.Trim().Split('\n')[0];
 }

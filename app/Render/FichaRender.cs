@@ -21,6 +21,10 @@ internal sealed class FichaRender
     /// Volver a esta pestaña desde la vista de un equipo.
     public string FiltroAnterior { get; set; } = "avisos";
     public bool InfoAbierta { get; set; }
+    public bool MisionAbierta { get; set; }
+    /// Historiales para las mini-graficas y la prevision de agotamiento (opcionales).
+    public HistorialRecursos? HistRecursos { get; set; }
+    public HistorialCuotas? HistCuotas { get; set; }
 
     public bool Fija { get; set; }
     public bool SiempreEncima { get; set; } = true;
@@ -36,6 +40,11 @@ internal sealed class FichaRender
     public Action? Cerrar, Actualizar, CambioVista, AlternarEncima;
     /// Copia al portapapeles; devuelve si lo consiguio.
     public Func<string, bool>? Copiar;
+    /// Pide el menu contextual de una zona («aviso» o «equipo») desde un boton pintado.
+    public Action<string, string>? AbrirMenu;
+
+    /// Copia y lo anuncia en la cabecera («Copiado: …»).
+    public void CopiarTexto(string texto) => HacerCopia(texto);
 
     string? _avisoCopia;
     bool _copiaOk;
@@ -91,6 +100,7 @@ internal sealed class FichaRender
     public (int cabecera, int total) Componer(Lienzo l, int scroll = 0, int altoVisible = 0)
     {
         l.Zonas.Clear();
+        l.ZonasMenu.Clear();
         int ancho = Ancho(l);
         int izq = l.S(16), der = ancho - l.S(16);
         l.FondoTexto = Formato.Fondo;
@@ -274,7 +284,30 @@ internal sealed class FichaRender
             ? Lista(l, principales, izq, der, y)
             : Tarjetas(l, principales, y);
         if (pie.Count > 0) y = PieSinDatos(l, pie, izq, der, y);
+        y = LineaPendientes(l, izq, der, y);
         return y + l.S(6);
+    }
+
+    /// Avisos de la mision sin silenciar (secciones pendientes, no el «fichero no encontrado»).
+    List<Aviso> PendientesMision() =>
+        Avisos.Informativos.Where(a => a.Categoria == CategoriaAviso.Mision && a.Corto.StartsWith('§')).ToList();
+
+    /// Linea discreta con el recuento de pendientes de la mision; lleva a la pestaña Avisos.
+    int LineaPendientes(Lienzo l, int izq, int der, int y)
+    {
+        var pend = PendientesMision();
+        if (pend.Count == 0) return y;
+        Font fP = l.F("peq");
+        var origen = pend.Select(a => a.Equipo).Distinct().ToList();
+        string archivo = origen.Count == 1
+            ? (Datos?.Equipos.FirstOrDefault(q => q.Nombre == origen[0])?.Pendientes?.Archivo ?? "") : "";
+        string t = $"{PanelEquipos.Texto.Plural(pend.Count, "pendiente", "pendientes")} de respuesta"
+            + (archivo.Length > 0 ? $" en {archivo}" : "") + (origen.Count == 1 ? $" · {origen[0]}" : "") + "  ›";
+        int yt = y + l.S(2);
+        int w = Math.Min(der - izq, l.Ancho(t, fP) + l.S(4));
+        l.Texto(t, fP, Formato.Tenue, izq + l.S(2), yt, w, corta: true);
+        l.Clic(new Rectangle(izq, yt - l.S(3), w + l.S(4), fP.Height + l.S(6)), () => { MisionAbierta = true; IrA("avisos"); });
+        return yt + fP.Height + l.S(8);
     }
 
     int Tarjetas(Lienzo l, List<Equipo> eqs, int y)
@@ -290,6 +323,7 @@ internal sealed class FichaRender
             int cx = col * colW + l.S(16);
             int alto = Tarjeta(med, q, cx, cx + cw, 0, sm);
             if (l.Pinta) Tarjeta(l, q, cx, cx + cw, yCol[col], sm);
+            l.Menu(new Rectangle(cx, yCol[col], cw, alto), "equipo", q.Nombre);
             yCol[col] += alto + l.S(9);
         }
         return yCol.Max();
@@ -347,21 +381,67 @@ internal sealed class FichaRender
         foreach (var a in Avisos.Activos)
             y = FilaAviso(l, a, izq, der, y) + l.S(6);
 
-        var info = Avisos.Informativos;
-        if (info.Count > 0)
-        {
-            y += l.S(4);
-            string t = $"{(InfoAbierta ? "▾" : "▸")} Estado de datos y desconectados ({info.Count})";
-            Font fb = l.F("peqbold");
-            var r = new Rectangle(izq, y - l.S(3), l.Ancho(t, fb) + l.S(12), fb.Height + l.S(6));
-            l.Texto(t, fb, Formato.Tenue, izq, y);
-            l.Clic(r, () => { InfoAbierta = !InfoAbierta; CambioVista?.Invoke(); });
-            y += fb.Height + l.S(8);
-            if (InfoAbierta)
-                foreach (var a in info)
-                    y = FilaAviso(l, a, izq, der, y) + l.S(6);
-        }
+        // Info: estado de datos, conexión y sesiones olvidadas; aparte, los pendientes de la misión.
+        var info = Avisos.Informativos.Where(a => a.Categoria != CategoriaAviso.Mision).ToList();
+        var mision = Avisos.Informativos.Where(a => a.Categoria == CategoriaAviso.Mision).ToList();
+        y = Plegable(l, "Datos, conexión y sesiones", info, InfoAbierta, () => InfoAbierta = !InfoAbierta, izq, der, y);
+        var origen = mision.Select(a => a.Equipo).Distinct().ToList();
+        string archivo = origen.Count == 1 ? (Datos?.Equipos.FirstOrDefault(q => q.Nombre == origen[0])?.Pendientes?.Archivo ?? "") : "";
+        string titMision = "Pendientes de la misión" + (origen.Count == 1 ? $" · {(archivo.Length > 0 ? archivo + " en " : "")}{origen[0]}" : "");
+        y = Plegable(l, titMision, mision, MisionAbierta, () => MisionAbierta = !MisionAbierta, izq, der, y);
+        // Silenciados: siempre a la vista, atenuados, para poder reactivarlos.
+        y = Plegable(l, "Silenciados", Avisos.Silenciados.ToList(), true, null, izq, der, y);
         return y;
+    }
+
+    /// Seccion plegable de la pestaña Avisos (sin alternar: siempre abierta).
+    int Plegable(Lienzo l, string titulo, List<Aviso> avisos, bool abierta, Action? alternar, int izq, int der, int y)
+    {
+        if (avisos.Count == 0) return y;
+        y += l.S(4);
+        string t = (alternar is null ? "" : abierta ? "▾ " : "▸ ") + $"{titulo} ({avisos.Count})";
+        Font fb = l.F("peqbold");
+        l.Texto(t, fb, Formato.Tenue, izq, y);
+        if (alternar != null)
+            l.Clic(new Rectangle(izq, y - l.S(3), l.Ancho(t, fb) + l.S(12), fb.Height + l.S(6)), () => { alternar(); CambioVista?.Invoke(); });
+        y += fb.Height + l.S(8);
+        if (abierta)
+            foreach (var a in avisos)
+                y = (a.Categoria == CategoriaAviso.Mision ? FilaCompacta(l, a, izq, der, y) : FilaAviso(l, a, izq, der, y)) + l.S(6);
+        return y;
+    }
+
+    /// Fila de una sola linea (pendientes de la mision): «§N Título» y el boton de silenciar.
+    int FilaCompacta(Lienzo l, Aviso a, int izq, int der, int y)
+    {
+        Font fT = l.F("normal"), fP = l.F("peq");
+        int pad = l.S(12), h = fT.Height + l.S(12);
+        var r = new Rectangle(izq, y, der - izq, h);
+        Color bg = Formato.Tarjeta;
+        if (l.Pinta) l.RedondeadoConBorde(bg, Formato.Linea, r, l.S(8));
+        l.FondoTexto = bg;
+        int yt = y + l.S(6), yp = yt + (fT.Height - fP.Height) / 2;
+        string accion = a.Silenciado ? "quitar silencio" : "silenciar";
+        int wAcc = l.Ancho(accion, fP);
+        var rAcc = new Rectangle(der - pad - wAcc - l.S(4), yp - l.S(2), wAcc + l.S(8), fP.Height + l.S(4));
+        l.Texto(accion, fP, Formato.Atenuar(Formato.Tenue, bg, 0.8), der - pad, yp, derecha: true);
+        string clave = a.Clave;
+        l.Clic(rAcc, () => AbrirMenu?.Invoke("aviso", clave));
+        int xMax = rAcc.Left - l.S(10);
+        if (a.SilenciadoHasta is long hasta)
+        {
+            string sil = $"silenciado hasta {PanelEquipos.Texto.DiaHora(hasta, Ahora)}";
+            l.Texto(sil, fP, Formato.Gris, xMax, yp, derecha: true);
+            xMax -= l.Ancho(sil, fP) + l.S(10);
+        }
+        l.Texto(a.Titulo, fT, a.Silenciado ? Formato.Gris : Formato.Atenuar(Formato.Texto, bg, 0.85), izq + pad, yt,
+            Math.Max(l.S(30), xMax - izq - pad), corta: true);
+        l.FondoTexto = Formato.Fondo;
+        string destino = a.Equipo;
+        if ((Datos?.Equipos ?? new()).Any(q => q.Nombre == destino))
+            l.Clic(r, () => IrA("equipo", destino));
+        l.Menu(r, "aviso", a.Clave);
+        return y + h;
     }
 
     int FilaAviso(Lienzo l, Aviso a, int izq, int der, int y)
@@ -369,7 +449,7 @@ internal sealed class FichaRender
         Font fTit = l.F("fuerte"), fP = l.F("peq"), fM = l.F("micro");
         int pad = l.S(12);
         int h = l.S(9) + fTit.Height + l.S(4) + fP.Height + l.S(9);
-        Color ac = Formato.PorSeveridad(a.Severidad);
+        Color ac = a.Silenciado ? Formato.Atenuar(Formato.PorSeveridad(a.Severidad), Formato.Tarjeta, 0.55) : Formato.PorSeveridad(a.Severidad);
         Color bg = a.Activo ? Formato.Atenuar(ac, Formato.Tarjeta, 0.08) : Formato.Tarjeta;
         var r = new Rectangle(izq, y, der - izq, h);
         if (l.Pinta)
@@ -395,12 +475,25 @@ internal sealed class FichaRender
         string detalle = a.Detalle;
         if (a.Cuenta != null)
             detalle = (OcultarCorreos ? "cuenta oculta" : a.Cuenta) + " · " + detalle;
-        l.Texto(detalle, fP, Formato.Tenue, xp, yt + fTit.Height + l.S(4), der - pad - xp, corta: true);
+        if (a.SilenciadoHasta is long hasta)
+            detalle = $"silenciado hasta {PanelEquipos.Texto.DiaHora(hasta, Ahora)} · " + detalle;
+        int yd = yt + fTit.Height + l.S(4);
+
+        // Boton discreto a la derecha del detalle: silenciar (o quitar el silencio).
+        string accion = a.Silenciado ? "quitar silencio" : "silenciar";
+        int wAcc = l.Ancho(accion, fP);
+        var rAcc = new Rectangle(der - pad - wAcc - l.S(4), yd - l.S(2), wAcc + l.S(8), fP.Height + l.S(4));
+        l.Texto(accion, fP, Formato.Atenuar(Formato.Tenue, bg, 0.8), der - pad, yd, derecha: true);
+        string clave = a.Clave;
+        l.Clic(rAcc, () => AbrirMenu?.Invoke("aviso", clave));
+
+        l.Texto(detalle, fP, Formato.Tenue, xp, yd, Math.Max(l.S(30), rAcc.Left - l.S(10) - xp), corta: true);
         l.FondoTexto = Formato.Fondo;
 
         string destino = a.Afectados.Count > 0 ? a.Afectados[0] : a.Equipo;
         if ((Datos?.Equipos ?? new()).Any(q => q.Nombre == destino))
             l.Clic(r, () => IrA("equipo", destino));
+        l.Menu(r, "aviso", a.Clave);
         return y + h;
     }
 
@@ -431,9 +524,10 @@ internal sealed class FichaRender
         int xCard = izq + (der - izq - cw) / 2;
         int alto = Tarjeta(l.Medidor(), q, xCard, xCard + cw, 0, Analisis.SalidaMayoritaria(Datos)?.salida);
         if (l.Pinta) Tarjeta(l, q, xCard, xCard + cw, y, Analisis.SalidaMayoritaria(Datos)?.salida);
+        l.Menu(new Rectangle(xCard, y, cw, alto), "equipo", q.Nombre);
         y += alto + l.S(12);
         foreach (var a in Avisos.DeEquipo(q.Nombre, incluirInfo: true))
-            y = FilaAviso(l, a, xCard, xCard + cw, y) + l.S(6);
+            y = (a.Categoria == CategoriaAviso.Mision ? FilaCompacta(l, a, xCard, xCard + cw, y) : FilaAviso(l, a, xCard, xCard + cw, y)) + l.S(6);
         return y;
     }
 
@@ -492,7 +586,11 @@ internal sealed class FichaRender
             int yMid = yt + fN.Height / 2;
             int yBase = l.BaseEnCentro(fN, yMid);
             l.Punto(dot, xEq, yMid - d / 2, d);
-            l.Texto(q.Nombre, fN, online ? Formato.Texto : Formato.Tenue, xEq + d + l.S(8), l.YEnBase(fN, yBase), Math.Max(l.S(30), wEq - d - l.S(8)), corta: true);
+            int wNom = Math.Max(l.S(30), wEq - d - l.S(8));
+            l.Texto(q.Nombre, fN, online ? Formato.Texto : Formato.Tenue, xEq + d + l.S(8), l.YEnBase(fN, yBase), wNom, corta: true);
+            int xMid = xEq + d + l.S(8) + l.Ancho(q.Nombre, fN) + l.S(6);
+            if (q.MidiendoAhora && xMid + l.Ancho("midiendo", fP) < xEq + wEq)
+                l.Texto("midiendo", fP, Formato.Tenue, xMid, l.YEnBase(fP, yBase));
             int yv = l.YEnBase(fV, yBase);
             int yp = l.YEnBase(fP, yBase);
             if (colPos.TryGetValue("claude", out var cCl))
@@ -522,6 +620,7 @@ internal sealed class FichaRender
             var fila = new Rectangle(izq, yr, w, hRow);
             string nom = q.Nombre;
             l.Clic(fila, () => IrA("equipo", nom));
+            l.Menu(fila, "equipo", nom);
             yr += hRow;
         }
         l.FondoTexto = Formato.Fondo;
@@ -584,6 +683,7 @@ internal sealed class FichaRender
         int hBg = fBp.Height + l.S(5);
         xb += l.Pastilla(badge, fBp, bFg, Formato.Atenuar(bFg, Formato.TarjetaCab, avisosRec.Count == 0 ? 0.14 : 0.19),
             xb, yh + (fEq.Height - hBg) / 2, l.S(7), l.S(2), l.S(8));
+        if (q.MidiendoAhora) xb += l.S(6) + MarcaMidiendo(l, xb + l.S(6), yh, fEq, Formato.TarjetaCab);
 
         int derCab = BotonSsh(l, q, x1 - pad, yh, fEq);
         var meta = new List<string> { Via(q) };
@@ -633,7 +733,14 @@ internal sealed class FichaRender
             int yBaseCelda = l.BaseEnCentro(fBig, py + fBig.Height / 2);
             l.Texto(lbl, fMi, Formato.Tenue, px, l.YEnBase(fMi, yBaseCelda));
             l.Texto(val, fBig, sev != null ? ac : Formato.Texto, cx + cellW - l.S(8), l.YEnBase(fBig, yBaseCelda), derecha: true);
-            if (sub.Length > 0) l.Texto(sub, fNp, Formato.Tenue, px, py + fBig.Height + l.S(2), cellW - l.S(16), corta: true);
+            int ySub = py + fBig.Height + l.S(2);
+            if (sub.Length > 0) l.Texto(sub, fNp, Formato.Tenue, px, ySub, cellW - l.S(16), corta: true);
+            if (lbl is "CPU" or "RAM")
+            {
+                int xg = sub.Length > 0 ? px + l.Ancho(sub, fNp) + l.S(8) : px;
+                var rg = new Rectangle(xg, ySub + l.S(2), cx + cellW - l.S(8) - xg, fNp.Height - l.S(3));
+                MiniGrafica(l, q.Nombre, lbl == "CPU" ? "cpu" : "ram", rg, lbl == "CPU" ? r.Cpu : r.RamPct);
+            }
         }
         l.FondoTexto = Formato.Tarjeta;
         y += hCeldas + l.S(10);
@@ -649,6 +756,29 @@ internal sealed class FichaRender
     }
 
     Severidad? Avisos_NivelCarga(double? pct) => PanelEquipos.Avisos.NivelCarga(pct, Umbrales);
+
+    /// Pastilla discreta «midiendo» (equipo con una medicion en marcha): devuelve su ancho.
+    static int MarcaMidiendo(Lienzo l, int x, int yh, Font fEq, Color fondo)
+    {
+        Font f = l.F("numpeq");
+        int h = f.Height + l.S(4);
+        return l.Pastilla("midiendo", f, Formato.Tenue, Formato.Atenuar(Formato.Codex, fondo, 0.12), x, yh + (fEq.Height - h) / 2, l.S(6), l.S(2), l.S(7));
+    }
+
+    /// Mini-grafica de las ultimas 2 h (CPU o RAM): linea fina sin ejes en el
+    /// hueco libre de la segunda linea de la celda, en el color del tramo actual.
+    void MiniGrafica(Lienzo l, string equipo, string metrica, Rectangle r, double? actual)
+    {
+        if (!l.Pinta || HistRecursos is null || r.Width < l.S(22) || r.Height < l.S(6)) return;
+        var serie = HistRecursos.Serie(equipo, metrica, Ahora);
+        if (serie.Count < 2) return;
+        long t0 = Ahora - HistorialRecursos.Ventana;
+        var pts = serie.Select(p => new PointF(
+            r.Left + (float)Math.Clamp((p.T - t0) / (double)HistorialRecursos.Ventana, 0, 1) * r.Width,
+            r.Bottom - (float)(Math.Clamp(p.V, 0, 100) / 100.0) * r.Height)).ToArray();
+        Color c = Formato.Atenuar(Formato.PorPorcentaje(actual ?? serie[^1].V), Formato.Celda, 0.85);
+        l.Polilinea(c, pts, Math.Max(1f, l.S(1.2)));
+    }
 
     static Severidad? Max(Severidad? a, Severidad? b) => a is null ? b : b is null ? a : (Severidad)Math.Max((int)a, (int)b);
 
@@ -679,16 +809,19 @@ internal sealed class FichaRender
         if (Contenido.Claude && q.Claude is { } cl)
             y = FilaCuota(l, "Claude", Formato.Claude, cl.Email, Analisis.Comparten(Datos, q, true),
                 Analisis.VentanasClaude(cl, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg),
-                lecturaViva, ses?.Claude ?? 0, ses?.ClaudeActivas ?? 0, ses?.ClaudeAgentes ?? 0, izq, der, y);
+                lecturaViva, ses?.Claude ?? 0, ses?.ClaudeActivas ?? 0, ses?.ClaudeAgentes ?? 0, izq, der, y,
+                ses?.ClaudeOlvidadas ?? 0, ses?.ClaudeOlvidadaS ?? 0, HistCuotas?.Agota("Claude", cl.Email, cl.Semanal, Ahora));
         if (Contenido.Codex && q.Codex is { } cx)
             y = FilaCuota(l, "Codex", Formato.Codex, cx.Email, Analisis.Comparten(Datos, q, false),
                 Analisis.VentanasCodex(cx, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg),
-                lecturaViva, ses?.Codex ?? 0, ses?.CodexActivas ?? 0, ses?.CodexAgentes ?? 0, izq, der, y);
+                lecturaViva, ses?.Codex ?? 0, ses?.CodexActivas ?? 0, ses?.CodexAgentes ?? 0, izq, der, y,
+                ses?.CodexOlvidadas ?? 0, ses?.CodexOlvidadaS ?? 0, HistCuotas?.Agota("Codex", cx.Email, cx.Semanal, Ahora));
         return y;
     }
 
     int FilaCuota(Lienzo l, string servicio, Color colSvc, string? email, List<string> otros, List<CuotaDom> ventanas,
-        bool lecturaViva, int sesiones, int activas, int agentes, int izq, int der, int y)
+        bool lecturaViva, int sesiones, int activas, int agentes, int izq, int der, int y,
+        int olvidadas, long olvidadaS, long? agota)
     {
         Font fN = l.F("normal"), fP = l.F("peq"), fNum = l.F("num"), fMi = l.F("micro"), fF = l.F("fuerte");
         l.Linea(Formato.LineaSuave, izq, y, der, y);
@@ -759,25 +892,52 @@ internal sealed class FichaRender
         // Segunda linea: sesiones a la izquierda + reinicio a la derecha
         y += fN.Height + l.S(3);
         int xs = xe;
+        string izqTxt = "";
         if (!Contenido.Sesiones) { }
-        else if (!lecturaViva) l.Texto("sesiones sin lectura actual", fP, Formato.Gris, xs, y);
+        else if (!lecturaViva) l.Texto(izqTxt = "sesiones sin lectura actual", fP, Formato.Gris, xs, y);
         else if (sesiones > 0 && activas > 0)
         {
             xs += l.Pastilla($"{activas} trabajando", fMi, Formato.Texto, Formato.Atenuar(Formato.Texto, Formato.Tarjeta, 0.11), xs, y, l.S(6), l.S(1), l.S(4)) + l.S(6);
-            string resto = $"de {PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")}"
+            izqTxt = $"de {PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")}"
                 + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "");
-            l.Texto(resto, fP, Formato.Tenue, xs, y);
+            l.Texto(izqTxt, fP, Formato.Tenue, xs, y);
         }
         else if (sesiones > 0)
         {
-            string t = $"{PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")} en espera"
+            izqTxt = $"{PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")} en espera"
                 + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "");
-            l.Texto(t, fP, Formato.Tenue, xs, y);
+            l.Texto(izqTxt, fP, Formato.Tenue, xs, y);
         }
-        else l.Texto("sin sesiones", fP, Formato.Gris, xs, y);
+        else l.Texto(izqTxt = "sin sesiones", fP, Formato.Gris, xs, y);
+        int xFin = xs + l.Ancho(izqTxt, fP);
 
+        // Sesiones olvidadas: en espera y sin actividad desde hace mas de 24 h.
+        if (Contenido.Sesiones && lecturaViva && olvidadas > 0)
+        {
+            string m = " · " + PanelEquipos.Texto.Olvidadas(olvidadas, olvidadaS);
+            l.Texto(m, fP, Formato.Atenuar(Formato.Amarillo, Formato.Tarjeta, 0.8), xFin, y);
+            xFin += l.Ancho(m, fP);
+        }
+
+        // Derecha: reinicio y, si a este ritmo se agota antes, cuando.
         string rein = Reinicio(ventanas);
-        if (rein.Length > 0) l.Texto(rein, fP, Formato.Tenue, der, y, derecha: true);
+        string prev = "";
+        if (agota is long ta)
+        {
+            string cuando = PanelEquipos.Texto.DiaHora(ta, Ahora);
+            prev = $"a este ritmo, se agota {cuando}";
+            int wRein = rein.Length > 0 ? l.Ancho(" · " + rein, fP) : 0;
+            if (xFin + l.S(16) + l.Ancho(prev, fP) + wRein > der) prev = $"se agota {cuando}";
+        }
+        int xr = der;
+        if (rein.Length > 0)
+        {
+            l.Texto(rein, fP, Formato.Tenue, xr, y, derecha: true);
+            xr -= l.Ancho(rein, fP);
+            if (prev.Length > 0) { l.Texto(" · ", fP, Formato.Gris, xr, y, derecha: true); xr -= l.Ancho(" · ", fP); }
+        }
+        if (prev.Length > 0)
+            l.Texto(prev, fP, Formato.Atenuar(Formato.Naranja, Formato.Tarjeta, 0.85), xr, y, Math.Max(l.S(40), xr - xFin - l.S(12)), derecha: true, corta: true);
         return y + fP.Height + l.S(6);
     }
 
@@ -815,13 +975,14 @@ internal sealed class FichaRender
         else if (online) l.Aro(Formato.Verde, x0 + pad, yh + (fEq.Height - d) / 2, d);
         else l.Punto(Formato.Gris, x0 + pad, yh + (fEq.Height - d) / 2, d);
         l.Texto(q.Nombre, fEq, online || sshFail ? Formato.Texto : Formato.Tenue, x0 + pad + d + l.S(8), yh);
+        int xNom = x0 + pad + d + l.S(8) + l.Ancho(q.Nombre, fEq) + l.S(10);
+        if (q.MidiendoAhora) xNom += MarcaMidiendo(l, xNom, yh, fEq, Formato.Tarjeta) + l.S(10);
 
         int der = BotonSsh(l, q, x1 - pad, yh, fEq);
         string txt = sshFail ? $"SSH sin respuesta · en línea en Tailscale ({Via(q)})"
             : q.Recursos != null ? $"{Via(q)} · recursos ocultos"
             : DescribirSinDatos(q);
         if (!online && q.TieneAgentes && q.Lectura is long le) txt += $" · cuentas leídas {PanelEquipos.Texto.Hace(le, Ahora)}";
-        int xNom = x0 + pad + d + l.S(8) + l.Ancho(q.Nombre, fEq) + l.S(10);
         l.Texto(txt, fP, sshFail ? Formato.Naranja : Formato.Tenue, der, yh + (fEq.Height - fP.Height) / 2,
             Math.Max(l.S(30), der - xNom), derecha: true, corta: true);
         if (hCuotas > 0) FilasCuota(l, q, x0 + pad, x1 - pad, y0 + hCab);

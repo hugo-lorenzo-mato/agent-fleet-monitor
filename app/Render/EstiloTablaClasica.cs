@@ -75,10 +75,13 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
                 wIns = Math.Max(wIns, insignias[k].Count == 0 ? 0 : sep + insignias[k].Sum(z => l.Ancho(z.t, fB)));
             }
             string nombre = Formato.Corto(q.Nombre, 14);
-            int w = Math.Max(Math.Max(wCifra + wIns, wSis), l.Ancho(nombre, fN));
+            // «midiendo» discreto delante del nombre (la columna se alinea a la derecha).
+            string mide = it.Midiendo ? "midiendo · " : "";
+            int w = Math.Max(Math.Max(wCifra + wIns, wSis), l.Ancho(mide, fN) + l.Ancho(nombre, fN));
 
             Color colNombre = !it.Online ? Formato.Gris : it.Sev >= Severidad.Atencion ? p.Sev(it.Sev) : p.Tenue;
             l.Texto(nombre, fN, colNombre, x + w, padY, derecha: true);
+            if (mide.Length > 0) l.Texto(mide, fN, Formato.Gris, x + w - l.Ancho(nombre, fN), padY, derecha: true);
             int xCifra = x + w - wIns;   // cifras alineadas; contadores a su derecha
             for (int k = 0; k < filas.Count; k++)
             {

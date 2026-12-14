@@ -44,8 +44,17 @@ public sealed class Equipo
     [JsonPropertyName("sesiones")] public Sesiones? Sesiones { get; set; }
     [JsonPropertyName("claude")] public CuentaClaude? Claude { get; set; }
     [JsonPropertyName("codex")] public CuentaCodex? Codex { get; set; }
+    /// <summary>Sesiones de tmux en su Ubuntu (y en un socket alternativo).</summary>
+    [JsonPropertyName("tmux"), JsonConverter(typeof(ObjetoTolerante<Tmux>))] public Tmux? Tmux { get; set; }
+    /// <summary>true si casa algun proceso con el patron «midiendo» de equipos.json; null sin patron.</summary>
+    [JsonPropertyName("midiendo")] public bool? Midiendo { get; set; }
+    /// <summary>Fichero de pendientes de la mision leido en su Ubuntu (opcional).</summary>
+    [JsonPropertyName("pendientes"), JsonConverter(typeof(ObjetoTolerante<FuentePendientes>))] public FuentePendientes? Pendientes { get; set; }
 
     [JsonIgnore] public bool TieneAgentes => Claude != null || Codex != null;
+    /// Midiendo segun la lectura de AHORA (una lectura en cache no cuenta).
+    [JsonIgnore] public bool MidiendoAhora => Midiendo == true && LecturaActual == true;
+    [JsonIgnore] public int SesionesTmux => Tmux?.Ubuntu ?? 0;
     /// La sonda de Windows por SSH no respondio aunque Tailscale lo ve en linea.
     [JsonIgnore] public bool SshFallando => Acceso == "ssh" && Recursos == null && Tailscale?.Online == true && Sonda != "omitida";
 }
@@ -104,6 +113,17 @@ public sealed class Sesiones
     [JsonPropertyName("claude_agentes")] public int ClaudeAgentes { get; set; }
     [JsonPropertyName("codex_activas")] public int CodexActivas { get; set; }
     [JsonPropertyName("codex_agentes")] public int CodexAgentes { get; set; }
+    /// <summary>Sesiones en espera sin actividad desde hace mas de 24 h y antiguedad de la mas vieja (s).</summary>
+    [JsonPropertyName("claude_olvidadas")] public int ClaudeOlvidadas { get; set; }
+    [JsonPropertyName("claude_olvidada_s")] public long ClaudeOlvidadaS { get; set; }
+    [JsonPropertyName("codex_olvidadas")] public int CodexOlvidadas { get; set; }
+    [JsonPropertyName("codex_olvidada_s")] public long CodexOlvidadaS { get; set; }
+}
+
+public sealed class Tmux
+{
+    [JsonPropertyName("ubuntu")] public int Ubuntu { get; set; }
+    [JsonPropertyName("windows")] public int Windows { get; set; }
 }
 
 public sealed class Ventana
@@ -173,6 +193,41 @@ public sealed class Gpu
 public static class Epoch
 {
     public static long? Normalizar(long? v) => v is long x && x > 100_000_000_000 ? x / 1000 : v;
+}
+
+/// Objeto opcional tolerante: si el JSON trae otra cosa (texto, numero, lista),
+/// la propiedad queda en null en lugar de invalidar el estado entero.
+public sealed class ObjetoTolerante<T> : JsonConverter<T?> where T : class
+{
+    public override bool HandleNull => true;
+    public override T? Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o)
+    {
+        if (r.TokenType != JsonTokenType.StartObject) { r.Skip(); return null; }
+        return JsonSerializer.Deserialize<T>(ref r, o);
+    }
+    public override void Write(Utf8JsonWriter w, T? v, JsonSerializerOptions o)
+    {
+        if (v is null) w.WriteNullValue(); else JsonSerializer.Serialize(w, v, o);
+    }
+}
+
+/// Lista tolerante: cualquier cosa que no sea una lista da una lista vacia y
+/// los elementos que no son objetos se descartan.
+public sealed class ListaTolerante<T> : JsonConverter<List<T>> where T : class
+{
+    public override bool HandleNull => true;
+    public override List<T> Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o)
+    {
+        var l = new List<T>();
+        if (r.TokenType != JsonTokenType.StartArray) { r.Skip(); return l; }
+        while (r.Read() && r.TokenType != JsonTokenType.EndArray)
+        {
+            if (r.TokenType == JsonTokenType.StartObject && JsonSerializer.Deserialize<T>(ref r, o) is T x) l.Add(x);
+            else r.Skip();
+        }
+        return l;
+    }
+    public override void Write(Utf8JsonWriter w, List<T> v, JsonSerializerOptions o) => JsonSerializer.Serialize(w, v, o);
 }
 
 /// Opciones JSON comunes (lectura tolerante).

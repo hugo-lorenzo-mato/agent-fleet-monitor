@@ -130,6 +130,8 @@ public sealed class Ajustes
     public bool Globos { get; set; } = true;
     /// Distro de WSL donde vive el recolector.
     public string Distro { get; set; } = "Ubuntu";
+    /// Avisos silenciados desde la pestaña Avisos: clave → hasta (epoch). Ver Silencios.
+    public Dictionary<string, long> Silenciados { get; set; } = new();
 
     public static readonly JsonSerializerOptions OpcionesJson = new()
     {
@@ -171,6 +173,7 @@ public sealed class Ajustes
         Ficha ??= new();
         Contenido ??= new();
         Umbrales = (Umbrales ?? new()).Normalizar();
+        Silenciados = Silenciados is null ? new() : new Dictionary<string, long>(Silenciados.Where(kv => !string.IsNullOrEmpty(kv.Key)));
         Barra.Estilo = Definido(Barra.Estilo, EstiloBarra.Capsulas);
         Barra.Disposicion = Definido(Barra.Disposicion, DisposicionBarra.Auto);
         Barra.Tamano = Definido(Barra.Tamano, Tamano.Normal);

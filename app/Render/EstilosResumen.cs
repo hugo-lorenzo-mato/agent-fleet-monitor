@@ -46,6 +46,8 @@ internal sealed record InfoEquipo(
     CuotaDom? Cl, CuotaDom? Cx, int Activas, int Abiertas, int Agentes, string? RecursosTexto)
 {
     public bool EsAgente => Analisis.EsEquipoConAgentes(Q);
+    /// Medicion en marcha (patron «midiendo» de equipos.json) segun la lectura actual.
+    public bool Midiendo => Online && !SshFallo && Q.MidiendoAhora;
 }
 
 internal static class SeleccionResumen

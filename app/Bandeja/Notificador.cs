@@ -42,7 +42,8 @@ internal sealed class Notificador
 }
 
 /// Icono de la bandeja: cifra de la peor cuota vigente sobre un fondo cuyo
-/// color sale de esa cuota y de la severidad maxima de los avisos activos.
+/// color sale de esa cuota y de la severidad maxima de los avisos activos no
+/// silenciados (los silenciados ya no estan en ResultadoAvisos.Activos).
 internal sealed class IconoBandeja : IDisposable
 {
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
@@ -89,9 +90,12 @@ internal sealed class IconoBandeja : IDisposable
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         g.Clear(Color.Transparent);
-        Color fondo = max is double m ? Formato.PorPorcentaje(m) : avisos is null ? Formato.Gris : Formato.PorSeveridad(avisos);
-        if (avisos == Severidad.Critico) fondo = Formato.Rojo;
-        else if (avisos == Severidad.Atencion && fondo != Formato.Rojo) fondo = Formato.Naranja;
+        // Tramo de la cuota y, por encima, el peor aviso activo NO silenciado (EstadoIcono).
+        Color fondo = EstadoIcono.Tramo(max, avisos) switch
+        {
+            TramoIcono.Rojo => Formato.Rojo, TramoIcono.Naranja => Formato.Naranja,
+            TramoIcono.Amarillo => Formato.Amarillo, TramoIcono.Verde => Formato.Verde, _ => Formato.Gris,
+        };
         using (var path = new GraphicsPath())
         {
             float r = n * 0.28f, d = r * 2;

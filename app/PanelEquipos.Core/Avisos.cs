@@ -2,12 +2,13 @@ namespace PanelEquipos;
 
 public enum Severidad { Info = 0, Atencion = 1, Critico = 2 }
 
-public enum CategoriaAviso { Cuota = 0, Recursos = 1, Conexion = 2, Datos = 3 }
+public enum CategoriaAviso { Cuota = 0, Recursos = 1, Conexion = 2, Datos = 3, Sesiones = 4, Mision = 5 }
 
 /// Una CAUSA concreta con su motivo. La barra, la tira, la ficha (insignia y
 /// pestaña «Avisos»), el icono de la bandeja y los globos cuentan lo mismo: los
 /// avisos con severidad >= Atencion. Los Info son estado de datos (antiguos,
-/// desconectados) y nunca suben el contador.
+/// desconectados), sesiones olvidadas y pendientes de la mision, y nunca suben
+/// el contador. Un aviso silenciado (Silencios) tampoco cuenta mientras dure.
 public sealed record Aviso(
     string Equipo, string? Cuenta, CategoriaAviso Categoria, Severidad Severidad,
     string Titulo, string Detalle, long? Desde)
@@ -22,8 +23,11 @@ public sealed record Aviso(
     public string Corto { get; init; } = "";
     /// «Claude» o «Codex» en avisos de cuota.
     public string? Servicio { get; init; }
+    /// Silenciado por el usuario hasta este epoch (null si no lo esta).
+    public long? SilenciadoHasta { get; init; }
 
-    public bool Activo => Severidad >= Severidad.Atencion;
+    public bool Silenciado => SilenciadoHasta != null;
+    public bool Activo => Severidad >= Severidad.Atencion && !Silenciado;
 }
 
 /// Resultado de una evaluacion: lista ordenada (mas grave primero).
@@ -40,13 +44,18 @@ public sealed class ResultadoAvisos
             .ThenBy(a => a.Equipo, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
         Activos = Todos.Where(a => a.Activo).ToList();
-        Informativos = Todos.Where(a => !a.Activo).ToList();
+        Informativos = Todos.Where(a => !a.Activo && !a.Silenciado).ToList();
+        Silenciados = Todos.Where(a => a.Silenciado).ToList();
         Ahora = ahora;
     }
 
     public IReadOnlyList<Aviso> Todos { get; }
+    /// Severidad >= Atencion y sin silenciar: lo unico que cuenta.
     public IReadOnlyList<Aviso> Activos { get; }
+    /// Info sin silenciar.
     public IReadOnlyList<Aviso> Informativos { get; }
+    /// Silenciados por el usuario (de cualquier severidad).
+    public IReadOnlyList<Aviso> Silenciados { get; }
     public long Ahora { get; }
 
     /// Numero de causas activas (lo que muestran la insignia y la barra).
@@ -115,7 +124,8 @@ public static class Avisos
     static Severidad? Max(Severidad? a, Severidad? b) => a is null ? b : b is null ? a : (Severidad)Math.Max((int)a, (int)b);
 
     // --- Evaluacion completa -------------------------------------------------
-    public static ResultadoAvisos Evaluar(Estado? e, Umbrales u, HistorialAvisos? historial, IReloj reloj)
+    public static ResultadoAvisos Evaluar(Estado? e, Umbrales u, HistorialAvisos? historial, IReloj reloj,
+        IReadOnlyDictionary<string, long>? silencios = null)
     {
         long ahora = reloj.Ahora;
         var l = new List<Aviso>();
@@ -135,6 +145,8 @@ public static class Avisos
         {
             RecursosDe(q, u, l, Racha, e.Generado);
             ConexionDe(q, u, l, Racha, ahora);
+            OlvidadasDe(q, e, u, l, ahora);
+            MisionDe(q, l);
         }
 
         long edad = Analisis.EdadDatos(e, ahora);
@@ -143,7 +155,43 @@ public static class Avisos
                 $"Datos de hace {Texto.Edad(edad)}", "la última lectura del recolector falló o sigue en curso", e.Generado)
             { Clave = "datos|monitor", Corto = $"⚠ {Texto.Edad(edad)}" });
 
-        return new ResultadoAvisos(l, ahora);
+        return new ResultadoAvisos(Silencios.Aplicar(l, silencios, ahora), ahora);
+    }
+
+    /// Sesiones en espera sin actividad desde hace mas de 24 h (Info, una por servicio).
+    static void OlvidadasDe(Equipo q, Estado e, Umbrales u, List<Aviso> l, long ahora)
+    {
+        if (Analisis.SesionesVivas(q, e, ahora, u.DatosViejosSeg) is not { } s) return;
+        void Add(string servicio, int n, long edad)
+        {
+            if (n <= 0) return;
+            string quien = n == 1 ? $"1 sesión de {servicio} olvidada" : $"{n} sesiones de {servicio} olvidadas";
+            l.Add(new Aviso(q.Nombre, null, CategoriaAviso.Sesiones, Severidad.Info, quien,
+                $"en espera y sin actividad desde hace {Texto.Edad(edad)} · {(n == 1 ? "ciérrala" : "ciérralas")} si ya no la{(n == 1 ? "" : "s")} usas",
+                null)
+            { Afectados = new[] { q.Nombre }, Clave = $"ses|{q.Nombre}|{servicio}|olvidadas", Corto = Texto.Olvidadas(n, edad), Servicio = servicio });
+        }
+        Add("Claude", s.ClaudeOlvidadas, s.ClaudeOlvidadaS);
+        Add("Codex", s.CodexOlvidadas, s.CodexOlvidadaS);
+    }
+
+    /// Pendientes de la mision (Info): una entrada por seccion sin responder.
+    static void MisionDe(Equipo q, List<Aviso> l)
+    {
+        var f = q.Pendientes;
+        if (f is null) return;
+        string archivo = string.IsNullOrWhiteSpace(f.Archivo) ? "fichero de pendientes" : f.Archivo!;
+        if (!f.Existe)
+        {
+            l.Add(new Aviso(q.Nombre, null, CategoriaAviso.Mision, Severidad.Info, $"No se encuentra {archivo}",
+                $"revisa «pendientes» en equipos.json · {q.Nombre}", null)
+            { Afectados = new[] { q.Nombre }, Clave = $"mision|{q.Nombre}|archivo", Corto = "sin fichero" });
+            return;
+        }
+        foreach (var s in Pendientes.De(f))
+            l.Add(new Aviso(q.Nombre, null, CategoriaAviso.Mision, Severidad.Info, Pendientes.Etiqueta(s),
+                $"pendiente de respuesta · {archivo} en {q.Nombre}", null)
+            { Afectados = new[] { q.Nombre }, Clave = $"mision|{q.Nombre}|{s.N}|{(s.Titulo ?? "").Trim()}", Corto = $"§{s.N}" });
     }
 
     static string NombreVentana(CuotaDom d) => d.EsCinco ? "5 h" : d.Etiqueta == "7d" ? "semanal" : d.Etiqueta;
