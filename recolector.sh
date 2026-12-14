@@ -30,6 +30,7 @@ PS_EXE="${PANEL_PS_EXE:-/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershel
 SSH_BIN="${PANEL_SSH:-ssh}"
 CUOTA_SH="${PANEL_CUOTA_SH:-$DIR/cuota.sh}"
 RECURSOS_PS1="$DIR/recursos.ps1"
+COLGADOS_PS1="$DIR/colgados.ps1"
 mkdir -p "$STATE"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 NOW=$(date +%s)
@@ -75,8 +76,17 @@ leer_tailscale() {  # leer_tailscale <destino> <segundos>
 leer_tailscale "$TMP/ts.json" 8
 
 # Lista de equipos: un registro por linea con separador \x1f (no colapsa campos
-# vacios, al contrario que IFS=$'\t'). Campos: indice, nombre, tailscale, ssh, distro.
-jq -r '.[] | [.nombre, (.tailscale // ""), (.ssh // "null"), (.distro // "Ubuntu")]
+# vacios, al contrario que IFS=$'\t'). Campos: indice, nombre, tailscale, ssh, distro,
+# midiendo (patron de pgrep -f) y pendientes (ruta del Markdown en su Ubuntu).
+# equipos.json es una lista de equipos o un objeto {"equipos": [...], "pendientes": {...}};
+# los pendientes de nivel superior dicen en que equipo esta el fichero.
+jq -r '(if type == "array" then {equipos: .} else . end) as $c
+       | ($c.pendientes // null) as $pg
+       | $c.equipos[]
+       | . as $q
+       | [.nombre, (.tailscale // ""), (.ssh // "null"), (.distro // "Ubuntu"), (.midiendo // ""),
+          ((.pendientes // null) | if type == "object" then (.archivo // "") elif type == "string" then .
+           elif ($pg | type) == "object" and ($pg.equipo // null) == $q.nombre then ($pg.archivo // "") else "" end)]
        | map(tostring | gsub("[\u001f\n\r]"; " ")) | join("\u001f")' "$EQUIPOS" \
   | awk '{ printf "%d%c%s\n", NR, 31, $0 }' >"$TMP/lista"
 
@@ -107,24 +117,34 @@ guardar_o_restaurar() {  # <prefijo tmp> <nombre saneado>
   fi
 }
 
-# Sonda de Windows con la distro como variable previa (recursos.ps1 la lee).
-script_ps() { printf "\$Distro = '%s'\n" "$1"; cat "$RECURSOS_PS1"; }
+# Sonda de Windows con la distro como variable previa (recursos.ps1 la lee) y el
+# filtro comun de PowerShell colgados (colgados.ps1, el mismo que usa accion.sh).
+script_ps() { printf "\$Distro = '%s'\n" "$1"; cat "$COLGADOS_PS1" "$RECURSOS_PS1"; }
+
+# cuota.sh remoto (bash -s) con su configuracion como variables previas: viajan por stdin,
+# asi un patron o una ruta con espacios o comillas no pasa por la linea de ordenes de Windows.
+script_cuota() {  # <midiendo> <pendientes>
+  [ -z "$1" ] || printf 'PANEL_MIDIENDO=%q\n' "$1"
+  [ -z "$2" ] || printf 'PANEL_PENDIENTES=%q\n' "$2"
+  cat "$CUOTA_SH"
+}
 
 # 2) Cada equipo en paralelo.
-sonda() {  # sonda <prefijo tmp> <ssh|local> <distro>
-  local f=$1 h=$2 distro=$3
+sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes>
+  local f=$1 h=$2 distro=$3 mide=$4 pend=$5
   touch "$f.intentado"
   if [ "$h" = "local" ]; then
     script_ps "$distro" | en_windows timeout "$(restante 25)" "$PS_EXE" -NoProfile -NonInteractive -EncodedCommand "$PS_BOOT" 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
-    timeout "$(restante 25)" bash "$CUOTA_SH" ${consulta:+"$consulta"} 2>/dev/null | grep '^{' | tail -1 >"$f.ubu"
+    PANEL_MIDIENDO=$mide PANEL_PENDIENTES=$pend \
+      timeout "$(restante 25)" bash "$CUOTA_SH" ${consulta:+"$consulta"} 2>/dev/null | grep '^{' | tail -1 >"$f.ubu"
   else
     script_ps "$distro" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "powershell -NoProfile -NonInteractive -EncodedCommand $PS_BOOT" 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
     if objeto_valido "$f.res" && [ "$(jq -r '.ubuntu' "$f.res" 2>/dev/null)" = "true" ]; then
       # La sonda dice que distro esta en marcha (puede ser una variante de la configurada).
       local activa; activa=$(jq -r '.distro_activa // empty' "$f.res" 2>/dev/null); activa=${activa//[^A-Za-z0-9._-]/}
-      timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "wsl.exe -d ${activa:-$distro} --exec bash -s -- $consulta" <"$CUOTA_SH" 2>/dev/null \
+      script_cuota "$mide" "$pend" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "wsl.exe -d ${activa:-$distro} --exec bash -s -- $consulta" 2>/dev/null \
         | tr -d '\r' | grep '^{' | tail -1 >"$f.ubu"
     fi
   fi
@@ -132,7 +152,7 @@ sonda() {  # sonda <prefijo tmp> <ssh|local> <distro>
 }
 
 pids=()
-while IFS=$'\x1f' read -r i nombre tsname ssh distro; do
+while IFS=$'\x1f' read -r i nombre tsname ssh distro mide pend; do
   safe=${nombre//[^A-Za-z0-9_-]/_}
   distro=${distro//[^A-Za-z0-9._-]/}
   [ -n "$distro" ] || distro=Ubuntu
@@ -147,7 +167,7 @@ while IFS=$'\x1f' read -r i nombre tsname ssh distro; do
     guardar_o_restaurar "$f" "$safe"
     continue
   fi
-  { sonda "$f" "$ssh" "$distro"; guardar_o_restaurar "$f" "$safe"; } & pids+=($!)
+  { sonda "$f" "$ssh" "$distro" "$mide" "$pend"; guardar_o_restaurar "$f" "$safe"; } & pids+=($!)
 done <"$TMP/lista"
 for p in "${pids[@]}"; do wait "$p"; done
 
@@ -162,7 +182,7 @@ fi
 {
   printf '{"now":%s,"equipos":[' "$NOW"
   first=1
-  while IFS=$'\x1f' read -r i nombre tsname ssh distro; do
+  while IFS=$'\x1f' read -r i nombre tsname ssh distro _ _; do
     f="$TMP/$i"
     res=$(cat "$f.res" 2>/dev/null); [ -n "$res" ] || res=null
     ubu=$(cat "$f.ubu" 2>/dev/null); [ -n "$ubu" ] || ubu=null
@@ -255,6 +275,8 @@ fi
           lectura_actual: .fresco,
           tokens_codex_hoy: (.ubuntu.tokens_codex_hoy // null),
           tmux: (.ubuntu.tmux // null),
+          midiendo: (if .fresco then .ubuntu.midiendo else null end),
+          pendientes: (.ubuntu.pendientes // null),
           sesiones: (.ubuntu.sesiones // null),
           claude: (if (.ubuntu.claude.email | correo) == null then null else
                    {email: .ubuntu.claude.email, plan: .ubuntu.claude.plan} + ($CL[.ubuntu.claude.email | correo] // {}) end),

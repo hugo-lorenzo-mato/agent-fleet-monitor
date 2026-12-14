@@ -3,7 +3,7 @@
 # CPU, RAM, GPU, disco C: (espacio y actividad), red, tiempo encendido, nodo
 # de salida de Tailscale y si la distro de WSL esta en marcha. Solo lectura; no arranca WSL.
 # Una metrica que no se puede leer sale como null (nunca como 0 falso).
-# El recolector antepone «$Distro = '<nombre>'»; por defecto, Ubuntu.
+# El recolector antepone «$Distro = '<nombre>'» y colgados.ps1; por defecto, Ubuntu.
 $ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'SilentlyContinue'
 if (-not $Distro) { $Distro = 'Ubuntu' }
@@ -76,15 +76,12 @@ $wsl = [bool]$activa
 
 # powershell.exe colgados en la sesion 0: mas de 10 min y su cmd.exe padre ya sin padre vivo (sondas
 # por SSH cortadas antes de tiempo). Uno o dos son normales; cientos agotan la memoria del equipo.
+# El filtro (Get-Colgados) vive en colgados.ps1, que el recolector antepone; accion.sh usa el mismo.
 $colgados = $null
 try {
   $limite = (Get-Date).AddMinutes(-10)
   $procs = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, SessionId, CreationDate -ErrorAction Stop)
-  $porId = @{}; foreach ($q in $procs) { $porId[[int]$q.ProcessId] = $q }
-  $colgados = @($procs | Where-Object {
-      $_.Name -eq 'powershell.exe' -and $_.SessionId -eq 0 -and $_.CreationDate -lt $limite -and
-      ($padre = $porId[[int]$_.ParentProcessId]) -and $padre.Name -eq 'cmd.exe' -and
-      -not $porId.ContainsKey([int]$padre.ParentProcessId) }).Count
+  $colgados = [int]@(Get-Colgados -Procesos $procs -Limite $limite).Count
 } catch {}
 
 [pscustomobject]@{

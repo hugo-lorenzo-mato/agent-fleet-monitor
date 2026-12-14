@@ -7,7 +7,9 @@
  {
   "nombre": "Sobremesa",
   "tailscale": "sobremesa",
-  "ssh": "sobremesa"
+  "ssh": "sobremesa",
+  "midiendo": "python3 .*benchmark",
+  "pendientes": "~/proyecto/PENDIENTES.md"
  },
  {
   "nombre": "Móvil",

@@ -12,7 +12,7 @@ DST="${PANEL_OBSIDIAN_DIR:-$(cat "$SRC/.obsidian-dir" 2>/dev/null || true)}"
 mkdir -p "$DST/app" "$SRC/statusline"
 cp "$HOME/.claude/statusline-command.sh" "$SRC/statusline/statusline-command.sh"
 cp "$SRC/statusline/statusline-command.sh" "$DST/statusline-command.sh"
-for f in recolector.sh cuota.sh recursos.ps1 consulta.py equipos.json equipos.example.json obsidian.sh README.md README.es.md LICENSE; do [ -e "$SRC/$f" ] && cp "$SRC/$f" "$DST/$f"; done
+for f in recolector.sh cuota.sh recursos.ps1 colgados.ps1 accion.sh consulta.py equipos.json equipos.example.json obsidian.sh README.md README.es.md LICENSE; do [ -e "$SRC/$f" ] && cp "$SRC/$f" "$DST/$f"; done
 # app/ completo (PanelEquipos.Core, PanelEquipos.Core.Tests, Render, Ventanas,
 # Bandeja...) salvo artefactos de compilacion; y las pruebas de las sondas.
 # Se sincroniza borrando antes el destino para no dejar ficheros huerfanos.

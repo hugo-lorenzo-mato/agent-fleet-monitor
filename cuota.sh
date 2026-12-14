@@ -87,13 +87,30 @@ fi
 # busy|idle). Cuenta solo si el proceso sigue vivo y es el mismo (procStart =
 # campo 22 de /proc/<pid>/stat). Un subagente TRABAJA si su meta.json no tiene
 # finished:true (al acabar cada turno pasa a true aunque siga vivo, "en espera").
-s_claude=0; c_act=0; c_ag=0
+# Olvidada: sesion viva que no trabaja y lleva mas de OLVIDO segundos sin actividad. Su ultima
+# actividad es la mas reciente entre el arranque del proceso, el ultimo cambio de estado y la
+# ultima escritura de su transcripcion. Solo se mira en procesos con mas de OLVIDO segundos.
+OLVIDO=${PANEL_OLVIDO_S:-86400}
+s_claude=0; c_act=0; c_ag=0; c_olv=0; c_olv_s=0
 for f in "$HOME"/.claude/sessions/*.json; do
   [ -r "$f" ] || continue
-  IFS=$'\t' read -r pid pst st sid < <(jq -r '[.pid, .procStart, .status, .sessionId] | map(tostring) | @tsv' "$f" 2>/dev/null) || continue
+  IFS=$'\t' read -r pid pst st sid stu < <(jq -r '[.pid, .procStart, .status, .sessionId, ((.statusUpdatedAt // 0) / 1000 | floor)] | map(tostring) | @tsv' "$f" 2>/dev/null) || continue
   [ -r "/proc/$pid/stat" ] || continue
   [ "$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')" = "$pst" ] || continue
   s_claude=$((s_claude + 1)); [ "$st" = "busy" ] && c_act=$((c_act + 1))
+  if [ "$st" != "busy" ]; then
+    et=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -dc '0-9')
+    if [ "${et:-0}" -gt "$OLVIDO" ]; then
+      ult=$((now - et))
+      [[ "$stu" =~ ^[0-9]+$ ]] && [ "$stu" -gt "$ult" ] && ult=$stu
+      tr=$(find "$HOME"/.claude/projects -maxdepth 2 -name "$sid.jsonl" -printf '%T@\n' 2>/dev/null | sort -rn | head -1)
+      tr=${tr%.*}
+      [[ "$tr" =~ ^[0-9]+$ ]] && [ "$tr" -gt "$ult" ] && ult=$tr
+      if [ $((now - ult)) -gt "$OLVIDO" ]; then
+        c_olv=$((c_olv + 1)); [ $((now - ult)) -gt "$c_olv_s" ] && c_olv_s=$((now - ult))
+      fi
+    fi
+  fi
   for d in "$HOME"/.claude/projects/*/"$sid"/subagents; do
     [ -d "$d" ] || continue
     for m in "$d"/*.meta.json; do
@@ -118,8 +135,98 @@ if [ "$s_codex" -gt 0 ]; then
   done < <(find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -mmin -30 -print0 2>/dev/null)
 fi
 
+# Codex olvidadas. La interfaz interactiva no deja abierto su rollout, asi que cada proceso
+# interactivo (ni app-server ni exec) se empareja con los rollouts interactivos de su misma
+# carpeta: un rollout es del proceso de esa carpeta que arranco justo antes de crearlo. Los que
+# no tienen dueno (sesiones reanudadas) cuentan como actividad de todos los procesos de esa
+# carpeta: ante la duda, no se marca. Solo se calcula si algun proceso lleva mas de OLVIDO s.
+x_olv=0; x_olv_s=0
+cx_procs=$(ps -eo pid=,etimes=,comm=,args= 2>/dev/null | awk '
+  $3 == "codex" { for (i = 5; i <= NF; i++) if ($i == "app-server" || $i == "exec") next; print $1, $2 }')
+if [ -n "$cx_procs" ] && awk -v o="$OLVIDO" '$2 > o { f = 1 } END { exit !f }' <<<"$cx_procs"; then
+  procs_json=$(while read -r p e; do
+      c=$(readlink "/proc/$p/cwd" 2>/dev/null) || continue
+      jq -n -c --argjson pid "$p" --argjson inicio "$((now - e))" --arg cwd "$c" '{pid: $pid, inicio: $inicio, cwd: $cwd}'
+    done <<<"$cx_procs" | jq -s -c .)
+  desde=$(jq -r --argjson o "$OLVIDO" --argjson now "$now" '[.[] | select($now - .inicio > $o) | .inicio] | min // empty' <<<"$procs_json")
+  if [ -n "$desde" ]; then
+    # Creacion de cada rollout: la marca UTC de su primera linea o, si falta, la hora local de su
+    # nombre (con el desfase actual para pasarla a epoch).
+    z=$(date +%z); off=$(( (10#${z:1:2} * 3600 + 10#${z:3:2} * 60) * (${z:0:1}1) ))
+    read -r x_olv x_olv_s < <(
+      find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -newermt "@$((desde - 60))" -printf '%T@ %p\0' 2>/dev/null \
+      | while IFS= read -r -d '' linea; do
+          ruta=${linea#* }; cab=
+          IFS= read -r -n 4096 cab <"$ruta" || [ -n "$cab" ] || continue
+          printf '%s\t%s\t%s\n' "${linea%% *}" "${ruta##*/}" "${cab//$'\t'/ }"
+        done \
+      | jq -R -s -r --argjson procs "$procs_json" --argjson now "$now" --argjson o "$OLVIDO" \
+          --argjson off "$off" '
+        def campo($k): (capture("\"" + $k + "\":\\s*\"(?<v>[^\"]*)\"") // {v: null}).v;
+        [ split("\n")[] | select(length > 0) | split("\t") | select(length >= 3)
+          | {m: (.[0] | tonumber? // 0 | floor), cwd: (.[2] | campo("cwd")), origen: (.[2] | campo("originator") // ""),
+             ts: (((.[2] | campo("timestamp") // "") | capture("^(?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?Z$") // null
+                   | if . == null then null else (.t | strptime("%Y-%m-%dT%H:%M:%S") | mktime) end)
+                  // ((.[1] | capture("rollout-(?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2})") // null)
+                      | if . == null then null else (.t | strptime("%Y-%m-%dT%H-%M-%S") | mktime) - $off end))}
+          | select(.cwd != null and (.origen | test("exec") | not)) ] as $rs
+        | [ $procs[] | select(($now - .inicio) > $o) | . as $p
+            | [ $procs[] | select(.cwd == $p.cwd) ] as $misma
+            | ([ $rs[] | select(.cwd == $p.cwd) | . as $r
+                 | ([ $misma[] | select(.inicio <= ($r.ts // -1) + 120) ] | max_by(.inicio)) as $dueno
+                 | select(($dueno == null and $r.m >= $p.inicio) or ($dueno.pid == $p.pid)) | .m ] + [$p.inicio] | max) as $ult
+            | $now - $ult | select(. > $o) ]
+        | "\(length) \(max // 0)"' 2>/dev/null)
+  fi
+fi
+x_olv=${x_olv:-0}; x_olv_s=${x_olv_s:-0}
+
+# Sesiones de tmux en Ubuntu (y, opcionalmente, en un socket alternativo).
+tmux_win=0
+if [ -n "${PANEL_TMUX_ALT_SOCKET:-}" ]; then
+  tmux_win=$(tmux -L "$PANEL_TMUX_ALT_SOCKET" list-sessions -F '#{session_id}' 2>/dev/null | wc -l)
+fi
+tmux_counts=$(jq -n -c \
+  --arg ubuntu "$(tmux list-sessions -F '#{session_id}' 2>/dev/null | wc -l)" \
+  --arg windows "$tmux_win" \
+  '{ubuntu: ($ubuntu | tonumber), windows: ($windows | tonumber)}')
+
+# Equipo midiendo: hay un proceso que casa con el patron configurado (pgrep -f).
+midiendo=null
+if [ -n "${PANEL_MIDIENDO:-}" ]; then
+  if pgrep -f -- "$PANEL_MIDIENDO" >/dev/null 2>&1; then midiendo=true; else midiendo=false; fi
+fi
+
+# Pendientes de la mision: secciones «## N. Titulo» de un Markdown, con el principio de su
+# primer parrafo. La app decide cuales siguen pendientes (Pendientes.EsPendiente).
+pendientes=null
+if [ -n "${PANEL_PENDIENTES:-}" ]; then
+  pendientes=
+  ruta=$PANEL_PENDIENTES
+  case $ruta in "~/"*) ruta="$HOME/${ruta#\~/}" ;; esac
+  if [ -r "$ruta" ] && [ -f "$ruta" ]; then
+    pendientes=$(awk '
+      { sub(/\r$/, "") }
+      /^#{1,2} / {
+        if (n != "") { print n "\t" t "\t" substr(ini, 1, 200); n = "" }
+        if ($0 ~ /^## [0-9]+\./) {
+          s = $0; sub(/^## /, "", s); n = s; sub(/\..*$/, "", n)
+          t = s; sub(/^[0-9]+\.[ \t]*/, "", t); gsub(/\t/, " ", t); ini = ""
+        }
+        next
+      }
+      n != "" && ini == "" && $0 ~ /[^ \t]/ { ini = $0; gsub(/\t/, " ", ini) }
+      END { if (n != "") print n "\t" t "\t" substr(ini, 1, 200) }' "$ruta" 2>/dev/null \
+      | jq -R -s -c --arg a "${ruta##*/}" --argjson m "$(stat -c %Y "$ruta" 2>/dev/null || echo null)" '
+          {archivo: $a, existe: true, modificado: $m,
+           secciones: ([split("\n")[] | select(length > 0) | split("\t")
+                        | {n: (.[0] | tonumber? // null), titulo: ((.[1] // "")[0:200]), inicio: ((.[2] // "")[0:60])}
+                        | select(.n != null)] | .[0:300])}' 2>/dev/null)
+  fi
+  [ -n "$pendientes" ] || pendientes=$(jq -n -c --arg a "${ruta##*/}" '{archivo: $a, existe: false, modificado: null, secciones: []}')
+fi
+
 tokens_codex=null
-tmux_counts=null
 if [ "${1:-}" = --consulta ]; then
 # Cuenta los incrementos de cada registro de Codex desde la medianoche local.
 # Se omiten las copias de eventos que puedan aparecer al bifurcar una sesión.
@@ -170,24 +277,19 @@ for folder, _, names in os.walk(sys.argv[1]):
 print(count if observed else "null")
 PY
 )
-tmux_win=0
-if [ -n "${PANEL_TMUX_ALT_SOCKET:-}" ]; then
-  tmux_win=$(tmux -L "$PANEL_TMUX_ALT_SOCKET" list-sessions -F '#{session_id}' 2>/dev/null | wc -l)
-fi
-tmux_counts=$(jq -n -c \
-  --arg ubuntu "$(tmux list-sessions -F '#{session_id}' 2>/dev/null | wc -l)" \
-  --arg windows "$tmux_win" \
-  '{ubuntu: ($ubuntu | tonumber), windows: ($windows | tonumber)}')
 fi
 
 jq -n -c --argjson now "$now" --argjson cfg "$claude_cfg" --argjson vivo "$claude_vivo" \
   --argjson cx "$codex_cuenta" --argjson rl "$codex_rl" \
   --argjson sc "$s_claude" --argjson sx "$s_codex" \
   --argjson ca "$c_act" --argjson cg "$c_ag" --argjson xa "$x_act" --argjson xg "$x_ag" \
-  --argjson tokens "${tokens_codex:-null}" --argjson tmux "$tmux_counts" '
+  --argjson tokens "${tokens_codex:-null}" --argjson tmux "$tmux_counts" \
+  --argjson co "$c_olv" --argjson cos "$c_olv_s" --argjson xo "$x_olv" --argjson xos "$x_olv_s" \
+  --argjson mid "$midiendo" --argjson pend "$pendientes" '
   {leido: $now,
    claude: ($cfg + {vivo: $vivo}),
    codex: {email: ($cx.email // null), plan: ($cx.plan // $rl.plan // null), cuota: $rl},
-   tokens_codex_hoy: $tokens, tmux: $tmux,
+   tokens_codex_hoy: $tokens, tmux: $tmux, midiendo: $mid, pendientes: $pend,
    sesiones: {claude: $sc, claude_activas: $ca, claude_agentes: $cg,
-              codex: $sx, codex_activas: $xa, codex_agentes: $xg}}'
+              codex: $sx, codex_activas: $xa, codex_agentes: $xg,
+              claude_olvidadas: $co, claude_olvidada_s: $cos, codex_olvidadas: $xo, codex_olvidada_s: $xos}}'
