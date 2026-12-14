@@ -136,9 +136,9 @@ public static class Avisos
         int Racha(string clave, bool supera) =>
             historial is null ? (supera ? int.MaxValue : 0) : historial.Observar(clave, e.Generado, supera);
 
-        Cuotas(e, u, ahora, l, "Claude", q => q.Claude?.Email,
+        Cuotas(e, u, ahora, l, silencios, "Claude", q => q.Claude?.Email,
             q => Analisis.VentanasClaude(q.Claude, ahora, true, u.CuotaAntiguaSeg));
-        Cuotas(e, u, ahora, l, "Codex", q => q.Codex?.Email,
+        Cuotas(e, u, ahora, l, silencios, "Codex", q => q.Codex?.Email,
             q => Analisis.VentanasCodex(q.Codex, ahora, true, u.CuotaAntiguaSeg));
 
         foreach (var q in e.Equipos)
@@ -179,7 +179,7 @@ public static class Avisos
     static void MisionDe(Equipo q, List<Aviso> l)
     {
         var f = q.Pendientes;
-        if (f is null) return;
+        if (f is null || (!f.Existe && string.IsNullOrWhiteSpace(f.Archivo))) return;
         string archivo = string.IsNullOrWhiteSpace(f.Archivo) ? "fichero de pendientes" : f.Archivo!;
         if (!f.Existe)
         {
@@ -199,8 +199,8 @@ public static class Avisos
     static string EnEquipos(IReadOnlyList<string> eqs) => "en " + Texto.Lista(eqs);
 
     /// Un aviso por cuenta (servicio + correo sin mayusculas), con todos sus equipos.
-    static void Cuotas(Estado e, Umbrales u, long ahora, List<Aviso> l, string servicio,
-        Func<Equipo, string?> correo, Func<Equipo, List<CuotaDom>> ventanas)
+    static void Cuotas(Estado e, Umbrales u, long ahora, List<Aviso> l, IReadOnlyDictionary<string, long>? silencios,
+        string servicio, Func<Equipo, string?> correo, Func<Equipo, List<CuotaDom>> ventanas)
     {
         var grupos = e.Equipos
             .Where(q => !string.IsNullOrWhiteSpace(correo(q)))
@@ -227,23 +227,33 @@ public static class Avisos
             string cuenta = correo(g.First())!;
             string clave(CuotaDom d) => $"cuota|{servicio}|{g.Key}|{d.Etiqueta}|{d.Reset}";
 
-            var activa = evaluadas.Where(z => z.sev != null)
-                .OrderByDescending(z => z.sev).ThenBy(z => z.d.Viejo).ThenByDescending(z => z.d.Pct).ThenByDescending(z => z.d.EsCinco)
-                .Select(z => ((CuotaDom d, Severidad sev)?)(z.d, z.sev!.Value)).FirstOrDefault();
-            if (activa is { } a)
+            Aviso AvisoDe(CuotaDom d, Severidad sev)
             {
-                var d = a.d;
                 string detalle = d.Viejo
                     ? $"puede seguir alta · {(d.At is long at ? Texto.Hace(at, ahora) : "sin fecha")} · {EnEquipos(eqs)}"
                     : EnEquipos(eqs) + (d.Reset is long r && r > ahora ? $" · reinicia {Texto.Falta(r - ahora)}" : "");
-                l.Add(new Aviso(eqs[0], cuenta, CategoriaAviso.Cuota, a.sev,
+                return new Aviso(eqs[0], cuenta, CategoriaAviso.Cuota, sev,
                     $"{servicio} {NombreVentana(d)} al {Texto.PctEsp(d.Pct)}", detalle, d.At)
                 {
                     Afectados = eqs, Clave = clave(d), Antiguo = d.Viejo, Servicio = servicio,
                     Corto = $"{servicio} {Texto.Pct(d.Pct)}" + (d.EsCinco ? " 5h" : ""),
-                });
+                };
+            }
+            // Cada ventana se silencia por separado: la que manda se elige entre las NO
+            // silenciadas, y las silenciadas quedan aparte (atenuadas en la pestaña).
+            bool Silenciada(CuotaDom d) => silencios != null && silencios.TryGetValue(clave(d), out long h) && h > ahora;
+            var conSev = evaluadas.Where(z => z.sev != null)
+                .OrderByDescending(z => z.sev).ThenBy(z => z.d.Viejo).ThenByDescending(z => z.d.Pct).ThenByDescending(z => z.d.EsCinco)
+                .ToList();
+            foreach (var z in conSev.Where(z => Silenciada(z.d)))
+                l.Add(AvisoDe(z.d, z.sev!.Value));
+            var activa = conSev.Where(z => !Silenciada(z.d)).Select(z => ((CuotaDom d, Severidad sev)?)(z.d, z.sev!.Value)).FirstOrDefault();
+            if (activa is { } a)
+            {
+                l.Add(AvisoDe(a.d, a.sev));
                 continue;
             }
+            if (conSev.Count > 0) continue;
 
             // Sin causa activa: si hay datos antiguos, quedan como estado de datos (Info).
             var vieja = evaluadas.Where(z => z.d.Viejo).OrderByDescending(z => z.d.Pct).Select(z => (CuotaDom?)z.d).FirstOrDefault();

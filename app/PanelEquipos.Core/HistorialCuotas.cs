@@ -81,8 +81,13 @@ public sealed class HistorialCuotas
     public long? Agota(string servicio, string? correo, Ventana? semanal, long ahora)
     {
         if (string.IsNullOrWhiteSpace(correo) || semanal?.Reset is not long reset) return null;
+        if (semanal.ReinicioCumplido || semanal.Reiniciado || semanal.Pct is not double pct || pct >= 100) return null;
         if (!Series.TryGetValue(Clave(servicio, correo), out var s) || Math.Abs(s.Reset - reset) > 3600) return null;
-        return Prevision.Agotamiento(s.Muestras, reset, ahora);
+        // La lectura actual manda aunque no se haya guardado (por el espaciado de 5 min).
+        var muestras = s.Muestras;
+        if (semanal.At is long at && (muestras.Count == 0 || at > muestras[^1].At))
+            muestras = muestras.Append(new MuestraCuota { At = at, Pct = pct }).ToList();
+        return Prevision.Agotamiento(muestras, reset, ahora);
     }
 
     // ---- Persistencia ---------------------------------------------------------
@@ -147,7 +152,7 @@ public static class Prevision
         if (reset is not long r || r <= ahora || muestras.Count < MinMuestras) return null;
         var ult = muestras[^1];
         if (ult.Pct >= 100 || ahora - ult.At > MaxEdad) return null;
-        var rec = muestras.Where(m => m.At >= ult.At - Ventana).ToList();
+        var rec = muestras.Where(m => m.At >= ahora - Ventana).ToList();
         if (rec.Count < MinMuestras || ult.At - rec[0].At < MinTramo) return null;
 
         // Pendiente en % por hora (x en horas desde la primera muestra).
@@ -165,7 +170,8 @@ public static class Prevision
         double horas = (100 - ult.Pct) / pendiente;
         if (!double.IsFinite(horas)) return null;
         long t = ult.At + (long)Math.Round(horas * 3600);
-        if (t >= r) return null;
-        return Math.Max(t, ahora);
+        // Despues del reinicio, o ya pasado (la prevision caduco): nada.
+        if (t >= r || t <= ahora) return null;
+        return t;
     }
 }

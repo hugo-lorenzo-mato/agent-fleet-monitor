@@ -362,7 +362,7 @@ internal sealed class PreferenciasForm : Form
         long ahora = Formato.Ahora;
         var datos = _datos() ?? EstadoEjemplo.Crear(ahora);
         var umbrales = _a.Umbrales.Clonar().Normalizar();
-        var avisos = Avisos.Evaluar(datos, umbrales, null, RelojSistema.Instancia);
+        var avisos = Avisos.Evaluar(datos, umbrales, null, RelojSistema.Instancia, _a.Silenciados);
         float dpi = DeviceDpi / 96f;
         string titulo;
         Bitmap bmp;

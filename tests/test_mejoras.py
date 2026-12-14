@@ -151,6 +151,33 @@ class SesionesOlvidadas(CuotaBase):
         ses = self.ejecutar()["sesiones"]
         self.assertEqual(ses["codex_olvidadas"], 0)
 
+    def test_codex_procesos_casi_simultaneos_no_se_marcan(self):
+        carpeta = self.home / "trabajo"
+        carpeta.mkdir()
+        a, b = self.proceso(cwd=carpeta), self.proceso(cwd=carpeta)
+        ejecutable(self.bin / "ps", f"""\
+            #!/usr/bin/env bash
+            case "$*" in
+              *etimes=,comm=*) printf '%s\\n' "{a.pid} 200060 codex /opt/codex" "{b.pid} 200000 codex /opt/codex" ;;
+              *comm=,args=*) printf '%s\\n' "codex /opt/codex" "codex /opt/codex" ;;
+              *) exec /bin/ps "$@" ;;
+            esac
+            """)
+        # Cada uno crea su rollout al arrancar; los dos siguen activos.
+        self.rollout(carpeta, hace_creado=200050, hace_modificado=20)
+        self.rollout(carpeta, hace_creado=199990, hace_modificado=25)
+        self.assertEqual(self.ejecutar()["sesiones"]["codex_olvidadas"], 0)
+
+    def test_claude_status_updated_at_como_texto_no_quita_la_sesion(self):
+        p = self.proceso()
+        campos = Path(f"/proc/{p.pid}/stat").read_text().rsplit(") ", 1)[1].split()
+        sesiones = self.home / ".claude" / "sessions"
+        sesiones.mkdir(parents=True)
+        (sesiones / f"{p.pid}.json").write_text(json.dumps(
+            {"pid": p.pid, "procStart": campos[19], "status": "busy", "sessionId": "s", "statusUpdatedAt": "1797000000000"}))
+        ses = self.ejecutar()["sesiones"]
+        self.assertEqual((ses["claude"], ses["claude_activas"]), (1, 1))
+
     def test_codex_exec_no_cuenta_como_actividad_de_la_interfaz(self):
         carpeta = self.home / "trabajo"
         carpeta.mkdir()
@@ -197,6 +224,23 @@ class MidiendoPendientesTmux(CuotaBase):
         self.assertEqual(secciones[12]["inicio"], "")
         self.assertEqual(secciones[13]["titulo"], "Con detalle")
         self.assertTrue(secciones[13]["inicio"].startswith("**RESUELTO"))
+
+    def test_pendientes_ignora_codigo_y_comentarios(self):
+        md = self.home / "m.md"
+        md.write_text("## 1. Real\n<!-- nota\nde varias lineas -->\n**RESUELTO: A.**\n```\n## 2. Ejemplo en codigo\n```\n## 3. Otra\nTexto\n")
+        pend = self.ejecutar(PANEL_PENDIENTES=str(md))["pendientes"]
+        self.assertEqual([(x["n"], x["inicio"]) for x in pend["secciones"]], [(1, "**RESUELTO: A.**"), (3, "Texto")])
+
+    def test_pendientes_grandes_no_rompen_la_lectura(self):
+        md = self.home / "grande.md"
+        titulo = "Título con acentos y símbolos ¿¡ñ€ " * 20
+        md.write_text("".join(f"## {i}. {titulo}\n\n{'Párrafo largo ' * 50}\n\n" for i in range(700)))
+        datos = self.ejecutar(PANEL_PENDIENTES=str(md))
+        pend = datos["pendientes"]
+        self.assertEqual(pend["total"], 700)
+        self.assertEqual(len(pend["secciones"]), 500)
+        self.assertEqual(pend["secciones"][-1]["n"], 699, "se conservan las ultimas, que suelen ser las abiertas")
+        self.assertIsNotNone(datos["claude"])
 
     def test_pendientes_fichero_inexistente(self):
         pend = self.ejecutar(PANEL_PENDIENTES="/no/existe/PENDIENTES.md")["pendientes"]
@@ -274,6 +318,16 @@ class RecolectorMejoras(unittest.TestCase):
         self.assertIsNone(eqs["Remoto"]["midiendo"])
         self.assertIsNone(eqs["Remoto"]["pendientes"])
 
+    def test_pendientes_en_cache_sin_configuracion_no_se_muestran(self):
+        self.con_tailscale({"Self": {"HostName": "principal"},
+                            "Peer": {"k": {"HostName": "portatil", "Online": False}}})
+        cache = dict(ubuntu(leido=1), pendientes={"archivo": "P.md", "existe": True, "secciones": [{"n": 1, "titulo": "x"}]})
+        (self.estado / "ubuntu-Portatil.json").write_text(json.dumps(cache))
+        eqs, _ = self.ejecutar([{"nombre": "Portatil", "tailscale": "portatil", "ssh": "portatil"}])
+        self.assertIsNone(eqs["Portatil"]["pendientes"])
+        eqs, _ = self.ejecutar([{"nombre": "Portatil", "tailscale": "portatil", "ssh": "portatil", "pendientes": "~/P.md"}])
+        self.assertEqual(eqs["Portatil"]["pendientes"]["archivo"], "P.md")
+
     def test_midiendo_de_una_lectura_en_cache_no_se_muestra(self):
         self.con_tailscale({"Self": {"HostName": "principal"},
                             "Peer": {"k": {"HostName": "portatil", "Online": False}}})
@@ -293,31 +347,46 @@ class RecolectorMejoras(unittest.TestCase):
 class FiltroColgados(unittest.TestCase):
     """El filtro de colgados.ps1 con procesos sinteticos en Windows PowerShell."""
 
-    def test_solo_powershell_de_sesion_0_viejos_con_cmd_huerfano(self):
-        prueba = textwrap.dedent("""\
-            $t = (Get-Date).AddHours(-1); $n = Get-Date
-            function P($id,$pp,$name,$s,$c) { [pscustomobject]@{ProcessId=$id;ParentProcessId=$pp;Name=$name;SessionId=$s;CreationDate=$c} }
-            $procs = @( (P 10 1 'sshd.exe' 0 $t),
-              (P 100 999 'cmd.exe' 0 $t), (P 101 100 'powershell.exe' 0 $t), (P 102 100 'conhost.exe' 0 $t),
-              (P 103 101 'conhost.exe' 0 $t), (P 104 101 'notepad.exe' 0 $t),
-              (P 200 10 'cmd.exe' 0 $t), (P 201 200 'powershell.exe' 0 $t), (P 202 200 'conhost.exe' 0 $t),
-              (P 300 998 'cmd.exe' 0 $n), (P 301 300 'powershell.exe' 0 $n),
-              (P 400 997 'cmd.exe' 1 $t), (P 401 400 'powershell.exe' 1 $t),
-              (P 500 996 'cmd.exe' 0 $t), (P 501 500 'pwsh.exe' 0 $t),
-              (P 600 995 'explorer.exe' 0 $t), (P 601 600 'powershell.exe' 0 $t) )
-            $lim = (Get-Date).AddMinutes(-10)
-            $a = Get-ArbolColgados -Procesos $procs -Limite $lim
-            "R " + @(Get-Colgados -Procesos $procs -Limite $lim).Count + " " + $a.colgados + " " + ((@($a.procesos | ForEach-Object { $_.ProcessId }) | Sort-Object) -join ',')
-            """)
-        arranque = "$s=[Console]::In.ReadToEnd(); Invoke-Expression $s"
+    def ejecutar(self, prueba):
         import base64
+        arranque = "$s=[Console]::In.ReadToEnd(); Invoke-Expression $s"
         codificado = base64.b64encode(arranque.encode("utf-16-le")).decode()
-        guion = (RAIZ / "colgados.ps1").read_text(encoding="utf-8") + "\n" + prueba
+        comun = textwrap.dedent("""\
+            $t = (Get-Date).AddHours(-1); $t2 = (Get-Date).AddHours(-2); $n = Get-Date
+            $sonda = 'powershell -NoProfile -NonInteractive -EncodedCommand JABXAD0='
+            function P($id,$pp,$name,$s,$c,$cl='') { [pscustomobject]@{ProcessId=$id;ParentProcessId=$pp;Name=$name;SessionId=$s;CreationDate=$c;CommandLine=$cl} }
+            $procs = @( (P 10 1 'sshd.exe' 0 $t2),
+              (P 100 999 'cmd.exe' 0 $t), (P 101 100 'powershell.exe' 0 $t $sonda), (P 102 100 'conhost.exe' 0 $t),
+              (P 103 101 'conhost.exe' 0 $t), (P 104 101 'notepad.exe' 0 $t),
+              (P 200 10 'cmd.exe' 0 $t), (P 201 200 'powershell.exe' 0 $t $sonda), (P 202 200 'conhost.exe' 0 $t),
+              (P 300 998 'cmd.exe' 0 $n), (P 301 300 'powershell.exe' 0 $n $sonda),
+              (P 400 997 'cmd.exe' 1 $t), (P 401 400 'powershell.exe' 1 $t $sonda),
+              (P 500 996 'cmd.exe' 0 $t), (P 501 500 'pwsh.exe' 0 $t $sonda),
+              (P 600 995 'explorer.exe' 0 $t), (P 601 600 'powershell.exe' 0 $t $sonda),
+              (P 700 994 'cmd.exe' 0 $t), (P 701 700 'powershell.exe' 0 $t 'powershell -File tarea.ps1'),
+              (P 800 993 'cmd.exe' 0 $t2), (P 801 800 'powershell.exe' 0 $t2 $sonda), (P 802 800 'python.exe' 0 $t2),
+              (P 900 992 'cmd.exe' 0 $n), (P 901 900 'powershell.exe' 0 $t $sonda) )
+            $lim = (Get-Date).AddMinutes(-10)
+            function Ids($a) { (@($a.procesos | ForEach-Object { $_.ProcessId }) | Sort-Object) -join ',' }
+            """)
+        guion = (RAIZ / "colgados.ps1").read_text(encoding="utf-8") + "\n" + comun + prueba
         salida = subprocess.run([str(POWERSHELL), "-NoProfile", "-NonInteractive", "-EncodedCommand", codificado],
                                 input=guion.encode("utf-8"), capture_output=True, timeout=60,
                                 cwd="/mnt/c").stdout.decode("utf-8", "replace")
-        linea = next(l for l in salida.splitlines() if l.startswith("R "))
-        self.assertEqual(linea.strip(), "R 1 1 100,101,102,103")
+        return [l.strip() for l in salida.splitlines() if l.startswith("R ")]
+
+    def test_recuento_de_la_sonda(self):
+        # 101, 701, 801 y 901 casan con el filtro de la sonda (901: su cmd es posterior, PID reutilizado).
+        self.assertEqual(self.ejecutar('"R " + @(Get-Colgados -Procesos $procs -Limite $lim).Count'), ["R 4"])
+
+    def test_cierre_solo_con_firma_de_sonda_y_arbol_inequivoco(self):
+        r = self.ejecutar('$a = Get-ArbolColgados -Procesos $procs -Limite $lim; "R $($a.colgados) $($a.elegidos) $($a.omitidos) " + (Ids $a)')
+        # 701 sin firma y 901 con cmd posterior se omiten; el cmd 800 tiene otro hijo (python) y se queda.
+        self.assertEqual(r, ["R 4 2 2 100,101,102,103,801"])
+
+    def test_cierre_respeta_el_maximo_confirmado_empezando_por_el_mas_antiguo(self):
+        r = self.ejecutar('$a = Get-ArbolColgados -Procesos $procs -Limite $lim -Maximo 1; "R $($a.elegidos) " + (Ids $a)')
+        self.assertEqual(r, ["R 1 801"])
 
 
 class Accion(unittest.TestCase):
@@ -347,23 +416,29 @@ class Accion(unittest.TestCase):
         return r.returncode, json.loads(r.stdout)
 
     def test_remoto_por_ssh_con_el_filtro_comun(self):
-        rc, datos = self.ejecutar("cerrar-colgados", "Otro PC")
+        rc, datos = self.ejecutar("cerrar-colgados", "Otro PC", "3", "otro")
         self.assertEqual(rc, 0)
         self.assertEqual(datos["cerrados"], 7)
         self.assertTrue(self.log.read_text().startswith("otro|powershell -NoProfile -NonInteractive -EncodedCommand "))
         guion = (self.base / "guion").read_text()
         self.assertIn("function Get-ArbolColgados", guion)
-        self.assertEqual(guion.count("Stop-Process"), 1, "solo se cierran los procesos del arbol de colgados")
+        self.assertTrue(guion.startswith("$Maximo = 3\n"))
+        self.assertEqual(guion.count(".Kill()"), 1, "solo se cierran los procesos del arbol de colgados")
+        self.assertNotIn("Stop-Process", guion)
 
     def test_local_por_powershell(self):
-        rc, datos = self.ejecutar("cerrar-colgados", "Principal")
+        rc, datos = self.ejecutar("cerrar-colgados", "Principal", "1", "local")
         self.assertEqual((rc, datos["ok"]), (0, True))
         self.assertIn("Get-ArbolColgados", (self.base / "guion-local").read_text())
 
     def test_errores(self):
-        self.assertEqual(self.ejecutar("cerrar-colgados", "Móvil")[1]["ok"], False)
-        self.assertIn("desconocido", self.ejecutar("cerrar-colgados", "Nadie")[1]["error"])
-        self.assertEqual(self.ejecutar("borrar-todo", "Otro PC")[0], 1)
+        self.assertEqual(self.ejecutar("cerrar-colgados", "Móvil", "1", "null")[1]["ok"], False)
+        self.assertIn("desconocido", self.ejecutar("cerrar-colgados", "Nadie", "1", "x")[1]["error"])
+        self.assertIn("ha cambiado", self.ejecutar("cerrar-colgados", "Otro PC", "1", "otro-alias")[1]["error"])
+        self.assertIn("maximo", self.ejecutar("cerrar-colgados", "Otro PC", "0", "otro")[1]["error"])
+        self.assertIn("maximo", self.ejecutar("cerrar-colgados", "Otro PC", "1;rm", "otro")[1]["error"])
+        self.assertEqual(self.ejecutar("borrar-todo", "Otro PC", "1", "otro")[0], 1)
+        self.assertEqual(self.ejecutar("cerrar-colgados", "Otro PC")[0], 1)
         self.assertFalse(self.log.exists(), "un error no llega a conectar")
 
     def test_el_vigilante_vence_antes_que_el_limite_local(self):

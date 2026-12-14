@@ -182,18 +182,21 @@ fi
 {
   printf '{"now":%s,"equipos":[' "$NOW"
   first=1
-  while IFS=$'\x1f' read -r i nombre tsname ssh distro _ _; do
+  while IFS=$'\x1f' read -r i nombre tsname ssh distro _ pend; do
     f="$TMP/$i"
-    res=$(cat "$f.res" 2>/dev/null); [ -n "$res" ] || res=null
-    ubu=$(cat "$f.ubu" 2>/dev/null); [ -n "$ubu" ] || ubu=null
+    # Por fichero y no como argumento: la lectura de Ubuntu puede ser grande (pendientes).
+    [ -s "$f.res" ] || echo null >"$f.res"
+    [ -s "$f.ubu" ] || echo null >"$f.ubu"
     fresco=false; [ ! -f "$f.fresco" ] || fresco=true
-    if [ "$res" != null ]; then sonda=ok
+    if [ "$(head -c 1 "$f.res")" = "{" ]; then sonda=ok
     elif [ -f "$f.intentado" ]; then sonda=fallo
     else sonda=omitida; fi
     [ -z "$first" ] && printf ','; first=""
     jq -n -c --arg n "$nombre" --arg t "$tsname" --arg s "$ssh" --arg d "${distro:-Ubuntu}" --arg sonda "$sonda" \
-      --argjson res "$res" --argjson ubu "$ubu" --argjson fresco "$fresco" --slurpfile ts "$TMP/ts.json" '
-      ($ts[0] // {}) as $T
+      --slurpfile resl "$f.res" --slurpfile ubul "$f.ubu" --argjson fresco "$fresco" --slurpfile ts "$TMP/ts.json" \
+      --arg pend "$pend" '
+      ($resl[0] // null) as $res | (($ubul[0] // null) | if type == "object" and $pend == "" then del(.pendientes) else . end) as $ubu
+      | ($ts[0] // {}) as $T
       | def es: $t != "" and ((.HostName // "") == $t or (((.DNSName // "") | split(".")[0]) == $t));
         (if ($T.Self // {} | es) then ($T.Self + {propio: true})
          else ([$T.Peer // {} | .[]? | select(es)] | first // null) end) as $p

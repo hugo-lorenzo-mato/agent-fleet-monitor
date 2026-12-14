@@ -55,7 +55,7 @@ internal static class ClienteRecolector
     public static readonly TimeSpan LimiteAccion = TimeSpan.FromSeconds(90);
 
     /// Ejecuta una accion sobre un equipo (accion.sh) y devuelve su JSON.
-    public static async Task<System.Text.Json.Nodes.JsonObject> Accion(string distro, string accion, string equipo, CancellationToken cierre)
+    public static async Task<System.Text.Json.Nodes.JsonObject> Accion(string distro, CancellationToken cierre, params string[] argumentos)
     {
         var psi = new ProcessStartInfo("wsl.exe")
         {
@@ -64,7 +64,7 @@ internal static class ClienteRecolector
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var a in new[] { "-d", distro, "--cd", "~", "--exec", "bash", Acciones, accion, equipo }) psi.ArgumentList.Add(a);
+        foreach (var a in new[] { "-d", distro, "--cd", "~", "--exec", "bash", Acciones }.Concat(argumentos)) psi.ArgumentList.Add(a);
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("no se pudo lanzar wsl.exe");
         var salida = proc.StandardOutput.ReadToEndAsync(cierre);
         var errores = proc.StandardError.ReadToEndAsync(cierre);

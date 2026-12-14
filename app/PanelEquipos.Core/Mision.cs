@@ -12,6 +12,8 @@ public sealed class FuentePendientes
     [JsonPropertyName("archivo")] public string? Archivo { get; set; }
     [JsonPropertyName("existe")] public bool Existe { get; set; }
     [JsonPropertyName("modificado")] public long? Modificado { get; set; }
+    /// Secciones del fichero (se envian las ultimas 500 como mucho).
+    [JsonPropertyName("total")] public int? Total { get; set; }
     [JsonPropertyName("secciones"), JsonConverter(typeof(ListaTolerante<SeccionMision>))]
     public List<SeccionMision> Secciones { get => _secciones; set => _secciones = value ?? new(); }
 }

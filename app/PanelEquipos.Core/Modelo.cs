@@ -252,6 +252,7 @@ public static class Json
         o.Converters.Add(new LargoTolerante());
         o.Converters.Add(new DobleTolerante());
         o.Converters.Add(new LogicoTolerante());
+        o.Converters.Add(new TextoTolerante());
         return o;
     }
 
@@ -312,6 +313,29 @@ public static class Json
         public override double Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o) =>
             LeerNumero(ref r, out var v) ? v : 0;
         public override void Write(Utf8JsonWriter w, double v, JsonSerializerOptions o) => w.WriteNumberValue(v);
+    }
+
+    /// Texto: un objeto o lista (p. ej. el {} que escribe PowerShell para un valor vacio)
+    /// se lee como null; un numero o un logico, como su texto.
+    sealed class TextoTolerante : JsonConverter<string?>
+    {
+        public override bool HandleNull => true;
+        public override string? Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o)
+        {
+            switch (r.TokenType)
+            {
+                case JsonTokenType.String: return r.GetString();
+                case JsonTokenType.Number: return r.TryGetDouble(out var d) ? d.ToString(CultureInfo.InvariantCulture) : null;
+                case JsonTokenType.True: return "true";
+                case JsonTokenType.False: return "false";
+                case JsonTokenType.Null: return null;
+                default: r.Skip(); return null;
+            }
+        }
+        public override void Write(Utf8JsonWriter w, string? v, JsonSerializerOptions o)
+        {
+            if (v is null) w.WriteNullValue(); else w.WriteStringValue(v);
+        }
     }
 
     sealed class LogicoTolerante : JsonConverter<bool>

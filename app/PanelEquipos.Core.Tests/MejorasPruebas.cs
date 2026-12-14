@@ -182,6 +182,28 @@ public class MejorasPruebas
         finally { File.Delete(ruta); }
     }
 
+    [Fact]
+    public void Silenciar_una_ventana_de_cuota_no_oculta_otra_de_la_misma_cuenta()
+    {
+        var q = Vivo("Portátil");
+        q.Claude = new CuentaClaude
+        {
+            Email = "c@example.com",
+            Semanal = new Ventana { Pct = 98, At = Ahora - 60, Reset = Ahora + 86400 },
+            Cinco = new Ventana { Pct = 96, At = Ahora - 60, Reset = Ahora + 3600 },
+        };
+        var sin = Avisos.Evaluar(Flota(q), new Umbrales(), null, Reloj);
+        var semanal = Assert.Single(sin.Activos);
+        Assert.Contains("semanal", semanal.Titulo);
+
+        var silencios = new Dictionary<string, long> { [semanal.Clave] = Ahora + 3600 };
+        var con = Avisos.Evaluar(Flota(q), new Umbrales(), null, Reloj, silencios);
+        var cinco = Assert.Single(con.Activos);
+        Assert.Contains("5 h", cinco.Titulo);
+        Assert.Equal(Severidad.Critico, con.Maxima);
+        Assert.Equal(semanal.Clave, Assert.Single(con.Silenciados).Clave);
+    }
+
     // ---- Prevision de agotamiento -------------------------------------------------
     /// Lecturas cada 30 min durante «horas» terminando ahora, subiendo «ritmo» %/h.
     static List<MuestraCuota> Serie(double desde, double ritmo, int horas = 6)
@@ -253,6 +275,22 @@ public class MejorasPruebas
         Assert.Equal(2, h.Series[k].Muestras.Count);
         Assert.True(h.Registrar(k, new Ventana { Pct = 1, At = Ahora + 1800, Reset = reset + 7 * 86400 }, Ahora + 1800));
         Assert.Single(h.Series[k].Muestras);
+    }
+
+    [Fact]
+    public void Prevision_usa_la_lectura_actual_y_caduca()
+    {
+        var h = new HistorialCuotas();
+        long reset = Ahora + 3 * 86400;
+        string k = HistorialCuotas.Clave("Codex", "x@example.com");
+        for (int i = 12; i >= 1; i--) h.Registrar(k, new Ventana { Pct = 70 - i * 2.5, At = Ahora - i * 1800L, Reset = reset }, Ahora);
+        // La guardada es del 67,5 %; la actual (sin guardar, < 5 min) ya esta al 100 %: nada.
+        Assert.Null(h.Agota("Codex", "x@example.com", new Ventana { Pct = 100, At = Ahora - 60, Reset = reset }, Ahora));
+        Assert.Null(h.Agota("Codex", "x@example.com", new Ventana { Pct = 70, At = Ahora, Reset = reset, ReinicioCumplido = true }, Ahora));
+        Assert.NotNull(h.Agota("Codex", "x@example.com", new Ventana { Pct = 70, At = Ahora, Reset = reset }, Ahora));
+        // Prevision ya pasada (habria llegado al 100 % hace rato): no se arrastra a «ahora».
+        Assert.Equal(Ahora + 6 * 3600, Prevision.Agotamiento(Serie(40, 5), Ahora + 3 * 86400, Ahora + 6 * 3600 - 1));
+        Assert.Null(Prevision.Agotamiento(Serie(40, 5), Ahora + 3 * 86400, Ahora + 6 * 3600));
     }
 
     [Fact]
@@ -356,6 +394,31 @@ public class MejorasPruebas
         Assert.Equal(2, e.Equipos[1].SesionesTmux);
         Assert.Single(e.Equipos[1].Pendientes!.Secciones);
         Assert.Empty(e.Equipos[2].Pendientes!.Secciones);
+    }
+
+    [Fact]
+    public void Texto_con_objeto_de_powershell_no_rompe_y_pendientes_vacios_no_avisan()
+    {
+        const string json = """
+            {"generado": 1, "equipos": [
+              {"nombre": "A", "recursos": {"cpu": 5, "salida": {}, "distro_activa": {}, "distro": 3}, "pendientes": {}}
+            ]}
+            """;
+        var e = Estado.Leer(json)!;
+        Assert.Null(e.Equipos[0].Recursos!.Salida);
+        Assert.Null(e.Equipos[0].Recursos!.DistroActiva);
+        Assert.Equal("3", e.Equipos[0].Recursos!.Distro);
+        Assert.Empty(Avisos.Evaluar(e, new Umbrales(), null, new RelojFijo(1)).Todos.Where(a => a.Categoria == CategoriaAviso.Mision));
+    }
+
+    [Fact]
+    public void Midiendo_caduca_con_datos_viejos()
+    {
+        var q = Vivo("A");
+        q.Midiendo = true;
+        var e = Flota(q);
+        Assert.True(Analisis.Midiendo(q, e, Ahora));
+        Assert.False(Analisis.Midiendo(q, e, Ahora + 3600));
     }
 
     [Fact]

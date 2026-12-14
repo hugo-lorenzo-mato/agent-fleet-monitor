@@ -362,6 +362,7 @@ internal sealed class FichaRender
             l.Texto(q.Nombre, fb, on ? Formato.Texto : Formato.Tenue, xn, yp);
             xn += l.Ancho(q.Nombre, fb) + l.S(6);
             l.Texto(desc, fp, Formato.Tenue, xn, yp);
+            l.Menu(new Rectangle(xp, yp - l.S(3), ancho(i) - l.S(10), fp.Height + l.S(6)), "equipo", q.Nombre);
             xp += ancho(i);
         }
         l.FondoTexto = Formato.Fondo;
@@ -388,6 +389,7 @@ internal sealed class FichaRender
         var origen = mision.Select(a => a.Equipo).Distinct().ToList();
         string archivo = origen.Count == 1 ? (Datos?.Equipos.FirstOrDefault(q => q.Nombre == origen[0])?.Pendientes?.Archivo ?? "") : "";
         string titMision = "Pendientes de la misión" + (origen.Count == 1 ? $" · {(archivo.Length > 0 ? archivo + " en " : "")}{origen[0]}" : "");
+        _misionVariosOrigenes = origen.Count > 1;
         y = Plegable(l, titMision, mision, MisionAbierta, () => MisionAbierta = !MisionAbierta, izq, der, y);
         // Silenciados: siempre a la vista, atenuados, para poder reactivarlos.
         y = Plegable(l, "Silenciados", Avisos.Silenciados.ToList(), true, null, izq, der, y);
@@ -411,6 +413,8 @@ internal sealed class FichaRender
         return y;
     }
 
+    bool _misionVariosOrigenes;
+
     /// Fila de una sola linea (pendientes de la mision): «§N Título» y el boton de silenciar.
     int FilaCompacta(Lienzo l, Aviso a, int izq, int der, int y)
     {
@@ -433,6 +437,12 @@ internal sealed class FichaRender
             string sil = $"silenciado hasta {PanelEquipos.Texto.DiaHora(hasta, Ahora)}";
             l.Texto(sil, fP, Formato.Gris, xMax, yp, derecha: true);
             xMax -= l.Ancho(sil, fP) + l.S(10);
+        }
+        if (_misionVariosOrigenes)
+        {
+            string origen = a.Equipo;
+            l.Texto(origen, fP, Formato.Tenue, xMax, yp, derecha: true);
+            xMax -= l.Ancho(origen, fP) + l.S(10);
         }
         l.Texto(a.Titulo, fT, a.Silenciado ? Formato.Gris : Formato.Atenuar(Formato.Texto, bg, 0.85), izq + pad, yt,
             Math.Max(l.S(30), xMax - izq - pad), corta: true);
@@ -514,6 +524,7 @@ internal sealed class FichaRender
         l.Clic(r, () => IrA(FiltroAnterior));
         y += h + l.S(10);
 
+        _misionVariosOrigenes = false;
         var q = Visibles("equipo").FirstOrDefault();
         if (q is null)
         {
@@ -589,7 +600,7 @@ internal sealed class FichaRender
             int wNom = Math.Max(l.S(30), wEq - d - l.S(8));
             l.Texto(q.Nombre, fN, online ? Formato.Texto : Formato.Tenue, xEq + d + l.S(8), l.YEnBase(fN, yBase), wNom, corta: true);
             int xMid = xEq + d + l.S(8) + l.Ancho(q.Nombre, fN) + l.S(6);
-            if (q.MidiendoAhora && xMid + l.Ancho("midiendo", fP) < xEq + wEq)
+            if (Analisis.Midiendo(q, Datos, Ahora, Umbrales.DatosViejosSeg) && xMid + l.Ancho("midiendo", fP) < xEq + wEq)
                 l.Texto("midiendo", fP, Formato.Tenue, xMid, l.YEnBase(fP, yBase));
             int yv = l.YEnBase(fV, yBase);
             int yp = l.YEnBase(fP, yBase);
@@ -683,7 +694,7 @@ internal sealed class FichaRender
         int hBg = fBp.Height + l.S(5);
         xb += l.Pastilla(badge, fBp, bFg, Formato.Atenuar(bFg, Formato.TarjetaCab, avisosRec.Count == 0 ? 0.14 : 0.19),
             xb, yh + (fEq.Height - hBg) / 2, l.S(7), l.S(2), l.S(8));
-        if (q.MidiendoAhora) xb += l.S(6) + MarcaMidiendo(l, xb + l.S(6), yh, fEq, Formato.TarjetaCab);
+        if (Analisis.Midiendo(q, Datos, Ahora, Umbrales.DatosViejosSeg)) xb += l.S(6) + MarcaMidiendo(l, xb + l.S(6), yh, fEq, Formato.TarjetaCab);
 
         int derCab = BotonSsh(l, q, x1 - pad, yh, fEq);
         var meta = new List<string> { Via(q) };
@@ -976,7 +987,7 @@ internal sealed class FichaRender
         else l.Punto(Formato.Gris, x0 + pad, yh + (fEq.Height - d) / 2, d);
         l.Texto(q.Nombre, fEq, online || sshFail ? Formato.Texto : Formato.Tenue, x0 + pad + d + l.S(8), yh);
         int xNom = x0 + pad + d + l.S(8) + l.Ancho(q.Nombre, fEq) + l.S(10);
-        if (q.MidiendoAhora) xNom += MarcaMidiendo(l, xNom, yh, fEq, Formato.Tarjeta) + l.S(10);
+        if (Analisis.Midiendo(q, Datos, Ahora, Umbrales.DatosViejosSeg)) xNom += MarcaMidiendo(l, xNom, yh, fEq, Formato.Tarjeta) + l.S(10);
 
         int der = BotonSsh(l, q, x1 - pad, yh, fEq);
         string txt = sshFail ? $"SSH sin respuesta · en línea en Tailscale ({Via(q)})"
@@ -1059,6 +1070,7 @@ internal sealed class FichaRender
             l.Texto(online ? Via(q) : "—", fP, Formato.Tenue, xs[3], yt + l.S(1), xs[4] - xs[3] - l.S(8), corta: true);
             l.Texto(q.Recursos?.Salida ?? "—", fP, Formato.Tenue, xs[4], yt + l.S(1), Math.Max(l.S(30), xs[5] - xs[4] - wEnc), corta: true);
             l.Texto(enc, fNp, Formato.Tenue, xs[5], yt + l.S(1), derecha: true);
+            l.Menu(new Rectangle(izq, yr, w, hRow), "equipo", q.Nombre);
             yr += hRow;
         }
         l.FondoTexto = Formato.Fondo;

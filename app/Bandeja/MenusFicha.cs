@@ -29,15 +29,19 @@ internal static class MenusFicha
         return l;
     }
 
-    public static ContextMenuStrip Equipo(Equipo q, Action<string, int>? cerrar, Action<string>? copiar)
+    /// cerrar(nombre, cuantos, acceso): acceso es «local» o el alias SSH que se vio.
+    public static ContextMenuStrip Equipo(Equipo q, Action<string, int, string>? cerrar, Action<string>? copiar, bool ocupado = false)
     {
         var m = new ContextMenuStrip();
         m.Items.Add(Titulo(q.Nombre));
         m.Items.Add(new ToolStripSeparator());
         int col = q.Recursos?.Colgados ?? 0;
         string nombre = q.Nombre;
-        m.Items.Add(new ToolStripMenuItem(col > 0 ? $"Cerrar {col} PowerShell colgados…" : "Cerrar PowerShell colgados (ninguno)", null,
-            (_, _) => cerrar?.Invoke(nombre, col)) { Enabled = col > 0 && q.Acceso is "local" or "ssh" });
+        string acceso = q.Acceso == "local" ? "local" : q.SshAlias ?? "";
+        string etiquetaCierre = ocupado ? "Cerrando PowerShell colgados…"
+            : col > 0 ? $"Cerrar {col} PowerShell colgados…" : "Cerrar PowerShell colgados (ninguno)";
+        m.Items.Add(new ToolStripMenuItem(etiquetaCierre, null, (_, _) => cerrar?.Invoke(nombre, col, acceso))
+        { Enabled = !ocupado && col > 0 && acceso.Length > 0 && q.Acceso is "local" or "ssh" });
         var comandos = Comandos(q);
         if (comandos.Count > 0) m.Items.Add(new ToolStripSeparator());
         foreach (var (etiqueta, texto) in comandos)

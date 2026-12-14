@@ -29,6 +29,9 @@ internal sealed class Bandeja : ApplicationContext
     bool _histSucio;
     long _histGuardado;
     ContextMenuStrip? _menuContextual;
+    /// Equipos con una accion en curso (no se lanza otra encima) y relectura pendiente.
+    readonly HashSet<string> _acciones = new(StringComparer.OrdinalIgnoreCase);
+    bool _releer;
     readonly CancellationTokenSource _cierre = new();
     readonly System.Windows.Forms.Timer _refresco = new() { Interval = 60_000 };
     readonly System.Windows.Forms.Timer _raton = new() { Interval = 100 };
@@ -427,6 +430,7 @@ internal sealed class Bandeja : ApplicationContext
                 if (_ficha.Visible) _ficha.Recolocar(null);
                 if (_barra.Visible) _barra.Recolocar(null);
                 if (_tira.Visible) _tira.Recolocar(null);
+                if (_releer) { _releer = false; LeerSeguro(); }
             }
         }
     }
@@ -467,8 +471,9 @@ internal sealed class Bandeja : ApplicationContext
     }
 
     ContextMenuStrip MenuEquipo(Equipo q) => MenusFicha.Equipo(q,
-        cerrar: (nombre, n) => CerrarColgados(nombre, n),
-        copiar: texto => Proteger(() => { _ficha.R.CopiarTexto(texto); _ficha.Invalidate(); }));
+        cerrar: (nombre, n, acceso) => CerrarColgados(nombre, n, acceso),
+        copiar: texto => Proteger(() => { _ficha.R.CopiarTexto(texto); _ficha.Invalidate(); }),
+        ocupado: _acciones.Contains(q.Nombre));
 
     ContextMenuStrip MenuAviso(Aviso a) => MenusFicha.Aviso(a, RelojSistema.Instancia.Ahora,
         quitar: clave => Proteger(() => { Silencios.Quitar(_ajustes.Silenciados, clave); Guardar(); Reevaluar(); }),
@@ -480,8 +485,9 @@ internal sealed class Bandeja : ApplicationContext
         }));
 
     /// Cierra los PowerShell colgados de un equipo (accion.sh), tras confirmarlo.
-    async void CerrarColgados(string nombre, int n)
+    async void CerrarColgados(string nombre, int n, string acceso)
     {
+        if (!_acciones.Add(nombre)) return;
         try
         {
             DialogResult r;
@@ -496,25 +502,36 @@ internal sealed class Bandeja : ApplicationContext
                     "Agent Fleet Monitor", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
             }
             if (r != DialogResult.Yes || _cerrando) return;
-            var res = await ClienteRecolector.Accion(_ajustes.Distro, "cerrar-colgados", nombre, _cierre.Token);
+            // Se cierran como mucho los n confirmados y solo si el acceso sigue siendo el que se vio.
+            var res = await ClienteRecolector.Accion(_ajustes.Distro, _cierre.Token,
+                "cerrar-colgados", nombre, n.ToString(System.Globalization.CultureInfo.InvariantCulture), acceso);
             if (_cerrando) return;
             if (res["ok"]?.GetValue<bool>() == true)
             {
-                int cerrados = res["cerrados"]?.GetValue<int>() ?? 0, fallidos = res["fallidos"]?.GetValue<int>() ?? 0;
-                int colgados = res["colgados"]?.GetValue<int>() ?? 0;
-                string t = $"{PanelEquipos.Texto.Plural(colgados, "PowerShell colgado", "PowerShell colgados")} · {cerrados} procesos cerrados"
-                    + (fallidos > 0 ? $" · {fallidos} no se pudieron cerrar" : "");
+                int Num(string k) => res[k] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue(out int x) ? x : 0;
+                int cerrados = Num("cerrados"), fallidos = Num("fallidos"), elegidos = Num("elegidos"), omitidos = Num("omitidos");
+                string t = $"{PanelEquipos.Texto.Plural(elegidos, "PowerShell colgado", "PowerShell colgados")} · {cerrados} procesos cerrados"
+                    + (fallidos > 0 ? $" · {fallidos} no se pudieron cerrar" : "")
+                    + (omitidos > 0 ? $" · {omitidos} sin señas de ser una sonda, no se tocan" : "");
                 _icono.ShowBalloonTip(6000, nombre, t, fallidos > 0 ? ToolTipIcon.Warning : ToolTipIcon.Info);
             }
             else
                 _icono.ShowBalloonTip(6000, nombre, "No se pudieron cerrar: " + (res["error"]?.GetValue<string>() ?? "error desconocido"), ToolTipIcon.Warning);
-            LeerSeguro();
+            LeerDespues();
         }
         catch (OperationCanceledException) when (_cierre.IsCancellationRequested) { }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (!_cerrando) _icono.ShowBalloonTip(6000, nombre, "No se pudieron cerrar: " + ex.Message, ToolTipIcon.Warning);
         }
+        finally { _acciones.Remove(nombre); }
+    }
+
+    /// Lee ya o, si hay una lectura en curso, en cuanto termine (para no ver datos de antes).
+    void LeerDespues()
+    {
+        if (_leyendo) _releer = true;
+        else LeerSeguro();
     }
 
     static bool InicioActivo()

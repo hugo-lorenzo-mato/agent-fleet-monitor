@@ -47,7 +47,7 @@ internal sealed record InfoEquipo(
 {
     public bool EsAgente => Analisis.EsEquipoConAgentes(Q);
     /// Medicion en marcha (patron «midiendo» de equipos.json) segun la lectura actual.
-    public bool Midiendo => Online && !SshFallo && Q.MidiendoAhora;
+    public bool Midiendo { get; init; }
 }
 
 internal static class SeleccionResumen
@@ -92,7 +92,8 @@ internal static class SeleccionResumen
             problemas.FirstOrDefault()?.Corto, Math.Max(0, problemas.Count - 1),
             cn.Claude ? Analisis.PeorClaude(q.Claude, c.Ahora, cn.Cinco) : null,
             cn.Codex ? Analisis.PeorCodex(q.Codex, c.Ahora, cn.Cinco) : null,
-            activas, abiertas, agentes, recursos);
+            activas, abiertas, agentes, recursos)
+        { Midiendo = online && !q.SshFallando && Analisis.Midiendo(q, c.Datos, c.Ahora, c.Umbrales.DatosViejosSeg) };
     }
 
     /// «⚠ hace 12 min» si los datos son viejos o la ultima lectura fallo.

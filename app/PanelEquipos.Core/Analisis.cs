@@ -108,4 +108,8 @@ public static class Analisis
         || q.Recursos != null || q.LecturaActual == true;
 
     public static bool EsEquipoConAgentes(Equipo q) => q.TieneAgentes || q.SshFallando;
+
+    /// «Midiendo» solo con una lectura actual y un estado reciente (como las sesiones).
+    public static bool Midiendo(Equipo q, Estado? e, long ahora, long maxEdad = 240) =>
+        q.MidiendoAhora && EdadDatos(e, ahora) <= maxEdad;
 }

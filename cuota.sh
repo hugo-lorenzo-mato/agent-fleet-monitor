@@ -94,7 +94,7 @@ OLVIDO=${PANEL_OLVIDO_S:-86400}
 s_claude=0; c_act=0; c_ag=0; c_olv=0; c_olv_s=0
 for f in "$HOME"/.claude/sessions/*.json; do
   [ -r "$f" ] || continue
-  IFS=$'\t' read -r pid pst st sid stu < <(jq -r '[.pid, .procStart, .status, .sessionId, ((.statusUpdatedAt // 0) / 1000 | floor)] | map(tostring) | @tsv' "$f" 2>/dev/null) || continue
+  IFS=$'\t' read -r pid pst st sid stu < <(jq -r '[.pid, .procStart, .status, .sessionId, ((.statusUpdatedAt | tonumber? // 0) / 1000 | floor)] | map(tostring) | @tsv' "$f" 2>/dev/null) || continue
   [ -r "/proc/$pid/stat" ] || continue
   [ "$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')" = "$pst" ] || continue
   s_claude=$((s_claude + 1)); [ "$st" = "busy" ] && c_act=$((c_act + 1))
@@ -138,8 +138,10 @@ fi
 # Codex olvidadas. La interfaz interactiva no deja abierto su rollout, asi que cada proceso
 # interactivo (ni app-server ni exec) se empareja con los rollouts interactivos de su misma
 # carpeta: un rollout es del proceso de esa carpeta que arranco justo antes de crearlo. Los que
-# no tienen dueno (sesiones reanudadas) cuentan como actividad de todos los procesos de esa
-# carpeta: ante la duda, no se marca. Solo se calcula si algun proceso lleva mas de OLVIDO s.
+# no tienen dueno (sesiones reanudadas) o son ambiguos (otro proceso de la carpeta arranco a
+# menos de 2 min de su creacion) cuentan como actividad de todos los procesos de esa carpeta:
+# ante la duda, no se marca. Solo se calcula si algun proceso lleva mas de OLVIDO s, y solo con
+# los 400 rollouts modificados mas recientes (y 8 s como mucho para encontrarlos).
 x_olv=0; x_olv_s=0
 cx_procs=$(ps -eo pid=,etimes=,comm=,args= 2>/dev/null | awk '
   $3 == "codex" { for (i = 5; i <= NF; i++) if ($i == "app-server" || $i == "exec") next; print $1, $2 }')
@@ -154,7 +156,8 @@ if [ -n "$cx_procs" ] && awk -v o="$OLVIDO" '$2 > o { f = 1 } END { exit !f }' <
     # nombre (con el desfase actual para pasarla a epoch).
     z=$(date +%z); off=$(( (10#${z:1:2} * 3600 + 10#${z:3:2} * 60) * (${z:0:1}1) ))
     read -r x_olv x_olv_s < <(
-      find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -newermt "@$((desde - 60))" -printf '%T@ %p\0' 2>/dev/null \
+      timeout 8 find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -newermt "@$((desde - 60))" -printf '%T@ %p\0' 2>/dev/null \
+      | sort -z -rn | head -z -n 400 \
       | while IFS= read -r -d '' linea; do
           ruta=${linea#* }; cab=
           IFS= read -r -n 4096 cab <"$ruta" || [ -n "$cab" ] || continue
@@ -173,8 +176,9 @@ if [ -n "$cx_procs" ] && awk -v o="$OLVIDO" '$2 > o { f = 1 } END { exit !f }' <
         | [ $procs[] | select(($now - .inicio) > $o) | . as $p
             | [ $procs[] | select(.cwd == $p.cwd) ] as $misma
             | ([ $rs[] | select(.cwd == $p.cwd) | . as $r
-                 | ([ $misma[] | select(.inicio <= ($r.ts // -1) + 120) ] | max_by(.inicio)) as $dueno
-                 | select(($dueno == null and $r.m >= $p.inicio) or ($dueno.pid == $p.pid)) | .m ] + [$p.inicio] | max) as $ult
+                 | (if $r.ts == null then null else ([ $misma[] | select(.inicio <= $r.ts) ] | max_by(.inicio)) end) as $dueno
+                 | ($r.ts != null and any($misma[]; ((.inicio - $r.ts) | fabs) < 120 and .pid != ($dueno.pid // -1))) as $ambiguo
+                 | select((($dueno == null or $ambiguo) and $r.m >= $p.inicio) or ($dueno.pid == $p.pid)) | .m ] + [$p.inicio] | max) as $ult
             | $now - $ult | select(. > $o) ]
         | "\(length) \(max // 0)"' 2>/dev/null)
   fi
@@ -207,6 +211,10 @@ if [ -n "${PANEL_PENDIENTES:-}" ]; then
   if [ -r "$ruta" ] && [ -f "$ruta" ]; then
     pendientes=$(awk '
       { sub(/\r$/, "") }
+      /^[ \t]*(```|~~~)/ { codigo = !codigo; next }
+      codigo { next }
+      /^[ \t]*<!--/ { comentario = 1 }
+      comentario { if ($0 ~ /-->/) comentario = 0; next }
       /^#{1,2} / {
         if (n != "") { print n "\t" t "\t" substr(ini, 1, 200); n = "" }
         if ($0 ~ /^## [0-9]+\./) {
@@ -218,10 +226,10 @@ if [ -n "${PANEL_PENDIENTES:-}" ]; then
       n != "" && ini == "" && $0 ~ /[^ \t]/ { ini = $0; gsub(/\t/, " ", ini) }
       END { if (n != "") print n "\t" t "\t" substr(ini, 1, 200) }' "$ruta" 2>/dev/null \
       | jq -R -s -c --arg a "${ruta##*/}" --argjson m "$(stat -c %Y "$ruta" 2>/dev/null || echo null)" '
-          {archivo: $a, existe: true, modificado: $m,
-           secciones: ([split("\n")[] | select(length > 0) | split("\t")
-                        | {n: (.[0] | tonumber? // null), titulo: ((.[1] // "")[0:200]), inicio: ((.[2] // "")[0:60])}
-                        | select(.n != null)] | .[0:300])}' 2>/dev/null)
+          ([split("\n")[] | select(length > 0) | split("\t")
+                        | {n: (.[0] | tonumber? // null), titulo: ((.[1] // "")[0:160]), inicio: ((.[2] // "")[0:40])}
+                        | select(.n != null)]) as $todas
+          | {total: ($todas | length), secciones: ($todas | .[-500:])} | . + {archivo: $a, existe: true, modificado: $m}' 2>/dev/null)
   fi
   [ -n "$pendientes" ] || pendientes=$(jq -n -c --arg a "${ruta##*/}" '{archivo: $a, existe: false, modificado: null, secciones: []}')
 fi
@@ -285,11 +293,11 @@ jq -n -c --argjson now "$now" --argjson cfg "$claude_cfg" --argjson vivo "$claud
   --argjson ca "$c_act" --argjson cg "$c_ag" --argjson xa "$x_act" --argjson xg "$x_ag" \
   --argjson tokens "${tokens_codex:-null}" --argjson tmux "$tmux_counts" \
   --argjson co "$c_olv" --argjson cos "$c_olv_s" --argjson xo "$x_olv" --argjson xos "$x_olv_s" \
-  --argjson mid "$midiendo" --argjson pend "$pendientes" '
+  --argjson mid "$midiendo" --slurpfile pend <(printf '%s\n' "$pendientes") '
   {leido: $now,
    claude: ($cfg + {vivo: $vivo}),
    codex: {email: ($cx.email // null), plan: ($cx.plan // $rl.plan // null), cuota: $rl},
-   tokens_codex_hoy: $tokens, tmux: $tmux, midiendo: $mid, pendientes: $pend,
+   tokens_codex_hoy: $tokens, tmux: $tmux, midiendo: $mid, pendientes: ($pend[0] // null),
    sesiones: {claude: $sc, claude_activas: $ca, claude_agentes: $cg,
               codex: $sx, codex_activas: $xa, codex_agentes: $xg,
               claude_olvidadas: $co, claude_olvidada_s: $cos, codex_olvidadas: $xo, codex_olvidada_s: $xos}}'
