@@ -71,10 +71,15 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 |---|---|
 | **Cuotas por equipo** | Ventana de 5 h, semanal y límites por modelo de Claude; semanal de Codex. Las cuentas compartidas entre equipos se fusionan y se indica «también en X». |
 | **Sesiones y subagentes** | `×N` sesiones abiertas (en blanco si alguna trabaja) y `+N` subagentes trabajando. Un subagente en espera no cuenta. |
-| **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. |
+| **Sesiones olvidadas** | Sesiones de Claude o Codex que llevan más de 24 h en espera y sin actividad: «1 olvidada · 2 d» junto a las sesiones y un aviso Info. |
+| **Previsión de la cuota** | Con el historial de lecturas de la propia aplicación estima el ritmo de la ventana semanal de cada cuenta. Si a ese ritmo se agota antes del reinicio, la ficha lo dice junto al reinicio: «a este ritmo, se agota jue 18:00». |
+| **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. La ficha dibuja una mini-gráfica de CPU y RAM de las últimas 2 h. |
 | **Tailscale (opcional)** | Conectado o no, conexión directa o por relé, nodo de salida y última vez visto. |
-| **Siempre a mano** | Icono con la cuota fresca más alta, resumen integrado dentro de la barra de Windows 11 (Cápsulas, Tabla compacta o Mínimo; escala con el DPI y se oculta en pantalla completa), tira flotante movible (Tabla clásica v1 o Cápsulas) y ficha con pestañas que abre en **Con agentes** por defecto. |
-| **Avisos** | Una sola fuente de verdad para la barra, la tira, la ficha (pestaña **Avisos** con «N avisos · M equipos», una fila por causa) el icono y los globos. Severidades Info · Atención · Crítico; los umbrales se configuran. |
+| **Equipo midiendo (opcional)** | Un patrón de `pgrep -f` por equipo: mientras haya un proceso que case, sale «midiendo» en la tira y en la ficha. |
+| **Pendientes de la misión (opcional)** | Lee un Markdown con secciones `## N. Título` y muestra como Info las que siguen sin respuesta, con su recuento en la ficha. |
+| **Acciones por equipo** | Clic derecho sobre un equipo de la ficha: cerrar sus PowerShell colgados (con confirmación), copiar `ssh <alias>` o el comando para engancharse a su tmux. |
+| **Siempre a mano** | Icono con la cuota fresca más alta (naranja o rojo si hay un aviso de Atención o Crítico sin silenciar), resumen integrado dentro de la barra de Windows 11 (Cápsulas, Tabla compacta o Mínimo; escala con el DPI y se oculta en pantalla completa), tira flotante movible (Tabla clásica v1 o Cápsulas) y ficha con pestañas que abre en **Con agentes** por defecto. |
+| **Avisos** | Una sola fuente de verdad para la barra, la tira, la ficha (pestaña **Avisos** con «N avisos · M equipos», una fila por causa) el icono y los globos. Severidades Info · Atención · Crítico; los umbrales se configuran. Cada aviso se puede silenciar 1 h, 8 h o 24 h: mientras dure no cuenta en ningún sitio y en la pestaña sale atenuado con «silenciado hasta …». |
 | **Preferencias…** | Ventana nativa con pestañas Barra · Tira flotante · Ficha · Contenido · Avisos y vista previa en vivo con los mismos renderizadores de la aplicación. |
 | **Discreto** | No roba el foco, no aparece en Alt+Tab y nunca tapa los menús del sistema. |
 | **Se adapta** | Hasta cuatro tamaños por superficie; columnas Auto/1/2/3, desplazamiento con la rueda o el teclado y ancho máximo de la barra con «+N equipos». |
@@ -91,9 +96,9 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 
 <img src="docs/capturas/02-icono-bandeja.png" alt="Estados del icono" width="560">
 
-**Ficha de detalle** (tamaño «Grande», el predeterminado):
+**Ficha de detalle** (tamaño «Grande», el predeterminado): mini-gráficas de CPU y RAM, «midiendo», sesiones olvidadas, previsión de la cuota y, al pie, los pendientes de la misión.
 
-<img src="docs/capturas/04-ficha-grande.png" alt="Ficha de detalle" width="680">
+<img src="docs/capturas/10-ficha-novedades.png" alt="Ficha de detalle" width="680">
 
 **Menú** (clic derecho en el icono, la tira o la ficha):
 
@@ -124,6 +129,14 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 
 <img src="docs/capturas/09-avisos.png" alt="Pestaña Avisos" width="560">
 
+**Silenciar y pendientes**: un aviso silenciado 8 h, las sesiones olvidadas y los pendientes de la misión desplegados.
+
+<img src="docs/capturas/11-avisos-silenciar.png" alt="Avisos silenciados y pendientes" width="560">
+
+**Menús contextuales** de un equipo y de un aviso (clic derecho en la ficha).
+
+<img src="docs/capturas/12-menu-equipo.png" alt="Menú de un equipo" width="300"> <img src="docs/capturas/13-menu-aviso.png" alt="Menú de un aviso" width="260">
+
 </details>
 
 ## Arquitectura
@@ -142,6 +155,7 @@ flowchart LR
         REC["recolector.sh"]
         CUL["cuota.sh"]
         SL["statusline-command.sh<br/>la ejecuta Claude Code"]
+        ACC["accion.sh<br/>a petición"]
         DATA[("~/.claude · ~/.codex")]
     end
 
@@ -158,6 +172,8 @@ flowchart LR
     SL -- "cuota en vivo" --> DATA
     REC -- "SSH · stdin" --> PSR
     REC -- "SSH · wsl.exe bash -s" --> CUR
+    EXE -. "clic derecho · wsl.exe" .-> ACC
+    ACC -. "SSH · stdin" .-> PSR
 ```
 
 | Pieza | Lenguaje | Dónde corre | Por qué ahí |
@@ -165,6 +181,8 @@ flowchart LR
 | `app/` → `PanelEquipos.exe` | C# (.NET 8, WinForms) | Windows del equipo principal | El icono, la tira y la ficha son ventanas de Windows. |
 | `recolector.sh` | Bash | Ubuntu del equipo principal | Allí están las claves y los alias SSH. Lanza todas las sondas en paralelo y fusiona las cuotas por cuenta. |
 | `recursos.ps1` | PowerShell | Windows de cada equipo | CPU, RAM, GPU, disco, E/S, red y nodo de salida se leen desde Windows. |
+| `colgados.ps1` | PowerShell | Windows de cada equipo | Filtro común de PowerShell colgados: la sonda lo usa para contarlos y `accion.sh` para cerrarlos, así los dos ven los mismos procesos. |
+| `accion.sh` | Bash | Ubuntu del equipo principal | Acciones que se piden desde la ficha (hoy, `accion.sh cerrar-colgados <equipo> <máximo> <acceso>`). Usa la misma vía que la sonda: SSH o, en el equipo local, el PowerShell de Windows. |
 | `cuota.sh` | Bash | Ubuntu de cada equipo | Claude Code y Codex guardan cuentas, cuotas y sesiones en `~/.claude` y `~/.codex`. |
 | `statusline/statusline-command.sh` | Bash | Ubuntu, dentro de Claude Code | Status line minimalista. Además de pintarse, guarda la cuota en vivo para el panel. |
 
@@ -231,10 +249,30 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 | `tailscale` | `HostName` del equipo en Tailscale o primera parte de su nombre DNS (`tailscale status`). Sin Tailscale se ignora. |
 | `ssh` | `"local"` para el equipo principal, un alias de `~/.ssh/config` para los demás o `null` si no hay acceso. |
 | `distro` | Opcional. Distribución de WSL de ese equipo donde corre `cuota.sh` (por defecto `Ubuntu`). Si no está en marcha, la sonda usa la primera en marcha cuyo nombre empiece igual (por ejemplo `Ubuntu-Recuperado`). |
+| `midiendo` | Opcional. Patrón de `pgrep -f` que se busca en el Ubuntu de ese equipo. Mientras case con algún proceso, la tira y la ficha muestran «midiendo» en ese equipo. Sin patrón no se muestra nada. |
+| `pendientes` | Opcional. Ruta (admite `~/`) de un Markdown en el Ubuntu de ese equipo con los pendientes de una misión. También vale `{"archivo": "<ruta>"}`. |
+
+Ejemplo con los dos campos opcionales nuevos:
+
+```json
+{ "nombre": "Sobremesa", "tailscale": "sobremesa", "ssh": "sobremesa",
+  "midiendo": "python3 .*benchmark", "pendientes": "~/proyecto/PENDIENTES.md" }
+```
+
+`equipos.json` también puede ser un objeto con la lista en `equipos` y los pendientes a nivel superior, indicando en qué equipo está el fichero:
+
+```json
+{
+  "equipos": [ { "nombre": "Sobremesa", "tailscale": "sobremesa", "ssh": "sobremesa" } ],
+  "pendientes": { "equipo": "Sobremesa", "archivo": "~/proyecto/PENDIENTES.md" }
+}
+```
+
+**Pendientes de la misión.** Cada sección `## N. Título` del fichero es un pendiente salvo que su título lleve «(Hecho», «(Retirado», «(Cerrado», «(Resuelto» o «(Respondido» (sin distinguir mayúsculas), que el título empiece por esas palabras en mayúsculas («RESUELTO el 13-12 …») o que su primer párrafo empiece por `**RESPONDIDO` o `**RESUELTO`. Los pendientes salen en la pestaña Avisos como Info «§N Título» y, al pie de la ficha, su recuento.
 
 **Sin Tailscale** (solo red local) el recolector sondea igualmente por SSH: un equipo cuenta como conectado si responde. Con Tailscale, uno que figura desconectado no se sondea y se muestran sus últimos datos.
 
-Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se guardan de forma atómica en `%LOCALAPPDATA%\PanelEquipos\ajustes.json` (esquema v2; un fichero v1 se migra solo y uno dañado se aparta como `ajustes.json.corrupto`).
+Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se guardan de forma atómica en `%LOCALAPPDATA%\PanelEquipos\ajustes.json` (esquema v2; un fichero v1 se migra solo y uno dañado se aparta como `ajustes.json.corrupto`). Ahí se guardan también los avisos silenciados. El historial de cuotas para la previsión va aparte, en `historial-cuotas.json` de la misma carpeta (acotado: una lectura cada 5 min y 400 por cuenta como mucho).
 
 **Reglas de avisos por defecto** (todas configurables):
 
@@ -248,6 +286,10 @@ Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se gu
 | Disco | < 20 % libre | < 10 % libre o < 15 GB |
 | PowerShell colgados (sesión 0, > 10 min, sin padre) | ≥ 20 | ≥ 100 |
 | Equipo desconectado, Ubuntu apagado, datos viejos | Info (opcionalmente Atención) | — |
+| Sesión de Claude o Codex en espera y sin actividad > 24 h | Info | — |
+| Pendiente de la misión, fichero de pendientes no encontrado | Info | — |
+
+Un aviso silenciado (1 h, 8 h o 24 h) no cuenta en la barra, la tira, la insignia, el icono ni los globos hasta que vence.
 
 ## Uso
 
@@ -257,6 +299,8 @@ Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se gu
 | Clic en el icono o la tira | Deja la ficha fija; se cierra con la ✕. |
 | Arrastrar la tira o la ficha fija | La mueve; la posición se recuerda. |
 | Clic derecho | Menú: Actualizar ahora · Ficha fija en pantalla · Resumen en la barra de Windows · Tira flotante movible · Preferencias… · Iniciar con Windows · Salir. |
+| Clic derecho sobre un equipo de la ficha | Cerrar N PowerShell colgados… (pide confirmación) · Copiar «ssh &lt;alias&gt;» · Copiar «ssh -t &lt;alias&gt; … tmux attach» (si tiene sesiones de tmux). El SSH de Windows abre `cmd.exe`, así que lo que se copia es `ssh -t <alias> wsl.exe -d <distro> tmux attach`. |
+| Clic derecho sobre un aviso, o «silenciar» en su fila | Silenciar 1 h · 8 h · 24 h, o quitar el silencio. |
 | Esc (ficha fija) | Cierra la ficha. La rueda, las flechas, RePág/AvPág, Inicio y Fin la desplazan. |
 
 **Cómo se leen las cifras**
@@ -267,6 +311,10 @@ Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se gu
 - Sistema: `OK`, o el aviso de recursos más grave (por ejemplo, `RAM 90 %`).
 - `⚠ hace X min` en la cabecera, la barra y la tira: los datos del monitor llevan más de 4 min sin actualizarse.
 - `↺`: la ventana de esa cuota ya se ha reiniciado desde la última lectura.
+- «1 olvidada · 2 d» junto a las sesiones: una sesión en espera y sin actividad desde hace 2 días.
+- «a este ritmo, se agota jue 18:00» junto al reinicio: al ritmo de las últimas 24 h de lecturas, la semanal llega al 100 % antes de reiniciarse. No sale si no se agota antes o si hay pocos datos (menos de 4 lecturas en 3 h).
+- La línea fina dentro de CPU y RAM son sus últimas 2 h, en el color del tramo actual.
+- «midiendo»: en ese equipo hay un proceso que casa con su patrón `midiendo`.
 - Los equipos desconectados no salen en la tira; en la ficha aparecen como «Desconectado · visto hace X» (con Tailscale) o «No responde» (sin él).
 
 ## De dónde sale cada dato
@@ -281,6 +329,12 @@ Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se gu
 | Sesiones y subagentes de Codex | Procesos `codex`; trabajando = su último turno empezó y no ha terminado. |
 | Recursos | Contadores CIM de Windows (independientes del idioma) y `nvidia-smi`. |
 | Red | `tailscale.exe status --json`, si está instalado. Sin él, un equipo cuenta como conectado si ha respondido en esta lectura. |
+| Sesiones olvidadas | Claude: sesión viva que no está `busy`; su última actividad es lo más reciente entre el arranque del proceso, `statusUpdatedAt` y la última escritura de su transcripción. Codex: procesos interactivos (ni `exec` ni `app-server`), cada uno con los rollouts interactivos de su carpeta creados después de arrancar; ante la duda no se marca. |
+| Previsión de la cuota | `historial-cuotas.json`: lecturas de la semanal de cada cuenta; pendiente por mínimos cuadrados de las últimas 24 h. |
+| Mini-gráficas | Lecturas de las 2 últimas horas, en memoria (se pierden al cerrar la aplicación). |
+| Midiendo | `pgrep -f "<patrón>"` en el Ubuntu del equipo; solo con una lectura actual. |
+| Pendientes de la misión | `cuota.sh` lee el Markdown del campo `pendientes` en el Ubuntu de su equipo (títulos y comienzo del primer párrafo). |
+| Sesiones de tmux | `tmux list-sessions` en el Ubuntu del equipo. |
 
 ## Estructura del repositorio
 
@@ -292,6 +346,8 @@ agent-fleet-monitor/
 ├── recolector.sh                orquesta las sondas y devuelve un único JSON
 ├── cuota.sh                     sonda de Ubuntu: cuentas, cuotas (5 h y 7 d), sesiones y subagentes
 ├── recursos.ps1                 sonda de Windows: recursos, GPU, red y nodo de salida
+├── colgados.ps1                 filtro común de PowerShell colgados (sonda y accion.sh)
+├── accion.sh                    acciones desde la ficha: cerrar PowerShell colgados
 ├── consulta.py                  resumen opcional en terminal (`python3 consulta.py`)
 ├── obsidian.sh                  copia el código a una bóveda de Obsidian (opcional)
 ├── statusline/
@@ -299,7 +355,7 @@ agent-fleet-monitor/
 ├── docs/
 │   ├── icon.png                 icono de la aplicación
 │   └── capturas/                imágenes del README (anonimizadas)
-├── tests/test_sondas.py         pruebas de las sondas con ssh/powershell/tailscale simulados
+├── tests/                       pruebas de las sondas y de accion.sh con ssh/powershell/tailscale simulados
 └── app/                         PanelEquipos.exe (.NET 8, WinForms)
     ├── agent-fleet-monitor.ico  icono embebido de la aplicación Windows
     ├── Program.cs               instancia única y modos de captura
@@ -319,7 +375,7 @@ agent-fleet-monitor/
 ~/.dotnet/dotnet publish app/PanelEquipos.csproj -c Release -o app/out
 
 # Pruebas
-bash -n cuota.sh recolector.sh obsidian.sh && python3 -m py_compile consulta.py
+bash -n cuota.sh recolector.sh accion.sh obsidian.sh && python3 -m py_compile consulta.py
 python3 -m unittest discover -s tests -v
 ~/.dotnet/dotnet test app/PanelEquipos.Core.Tests
 
@@ -338,7 +394,8 @@ Para reemplazar el `.exe` instalado hay que cerrarlo antes; Windows tarda unos s
 - **Sin credenciales.** Las sondas leen el correo, el plan y la cuota; nunca copian, imprimen ni guardan tokens. Solo se leen `~/.claude.json` y `~/.codex/auth.json`.
 - **Sin datos de tu red en el repositorio.** `equipos.json` y la ruta de Obsidian (`.obsidian-dir`) son locales y están en `.gitignore`, junto con claves, `.env`, `auth.json` y los JSON de estado.
 - **Capturas anonimizadas.** `--capturas` sustituye equipos, correos, nodo de salida y relé antes de dibujar, y además tapa los correos.
-- **Solo lectura.** El panel no cambia nada en los equipos que consulta. SSH con `BatchMode`, sin contraseñas ni preguntas.
+- **Solo lectura, salvo una acción explícita.** El panel no cambia nada en los equipos que consulta. La única excepción es «Cerrar PowerShell colgados» en el menú de un equipo: pide confirmación y cierra como mucho los N confirmados, empezando por los más antiguos. Solo toca procesos que casan con el filtro de `colgados.ps1` y además llevan la línea de órdenes de la sonda (`-NoProfile -NonInteractive -EncodedCommand`) con un `cmd.exe` padre coherente: cada `powershell.exe` elegido, sus `conhost.exe` y su `cmd.exe` solo si no tiene otros hijos. Si el acceso del equipo en `equipos.json` ha cambiado desde la lectura, no hace nada. Cada proceso se abre por su identificador, se comprueba con ese mismo handle que sigue siendo el mismo (nombre y hora de arranque) y se cierra con él. SSH con `BatchMode`, sin contraseñas ni preguntas.
+- **Pendientes y patrones en local.** La ruta de `pendientes` y el patrón de `midiendo` viven en `equipos.json`; las capturas sustituyen los títulos de la misión por textos genéricos.
 
 Antes de cada `push`:
 
@@ -356,6 +413,9 @@ git diff --cached | grep -n -E 'gh[pousr]_|github_pat_|sk-|eyJ[A-Za-z0-9_-]{15,}
 | La GPU tarda o no aparece | Sin `nvidia-smi` se usan los contadores de Windows, que tardan ~10 s. |
 | No arranca una segunda copia | Es intencionado: solo puede haber una instancia. |
 | La distro no se llama `Ubuntu` | Cámbiala en Preferencias › Avisos (equipo principal) y en el campo `distro` de `equipos.json` (otros equipos). |
+| «midiendo» no aparece | El patrón se busca con `pgrep -f` en el Ubuntu de ese equipo, no en su Windows, y solo cuenta con una lectura actual (Ubuntu en marcha). |
+| «Cerrar colgados» deja procesos sin cerrar | El globo dice cuántos no se pudieron cerrar. En los demás equipos la sesión SSH de un administrador es elevada; en el equipo principal el PowerShell que se lanza desde WSL no lo es: ciérralos desde un PowerShell como administrador. |
+| No sale la previsión de la cuota | Hacen falta al menos 4 lecturas en 3 h desde el último reinicio, con la aplicación abierta; el historial vive en `historial-cuotas.json`. |
 
 ## Licencia
 

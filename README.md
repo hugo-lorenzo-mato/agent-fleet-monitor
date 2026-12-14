@@ -73,10 +73,15 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 |---|---|
 | **Quotas per machine** | Claude's 5-hour, weekly and per-model limits; Codex's weekly limit. Accounts shared between machines are merged and marked "también en X" (also on X). |
 | **Sessions and subagents** | `×N` open sessions (white if any is working) and `+N` subagents working. Idle subagents are not counted. |
-| **Resources** | CPU, RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. |
+| **Forgotten sessions** | Claude or Codex sessions that have been waiting with no activity for more than 24 h: "1 olvidada · 2 d" (1 forgotten · 2 d) next to the sessions and an Info alert. |
+| **Quota forecast** | From the app's own reading history it estimates the pace of each account's weekly window. If at that pace it runs out before the reset, the card says so next to the reset: "a este ritmo, se agota jue 18:00" (at this pace, runs out Thu 18:00). |
+| **Resources** | CPU, RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. The card draws a CPU and RAM sparkline for the last 2 h. |
 | **Tailscale (optional)** | Online or not, direct or relayed connection, exit node and last seen. |
-| **Always at hand** | Tray icon with the highest fresh quota, a summary integrated inside the Windows 11 taskbar (Capsules, Compact table or Minimal; DPI-aware, hides in fullscreen), a movable floating strip (Classic v1 table or Capsules) and a tabbed detail card opening on **Con agentes** by default. |
-| **Alerts** | A single source of truth for the taskbar, the strip, the card (**Avisos** tab with "N avisos · M equipos", one row per cause), the icon and the notifications. Info · Attention · Critical severities; thresholds are configurable. |
+| **Machine measuring (optional)** | A `pgrep -f` pattern per machine: while a process matches it, "midiendo" (measuring) shows on the strip and the card. |
+| **Mission to-dos (optional)** | Reads a Markdown file with `## N. Title` sections and shows the unanswered ones as Info, with their count on the card. |
+| **Per-machine actions** | Right-click a machine on the card: close its hung PowerShell processes (with confirmation), copy `ssh <alias>` or the command to attach to its tmux. |
+| **Always at hand** | Tray icon with the highest fresh quota (orange or red when there is an unsilenced Attention or Critical alert), a summary integrated inside the Windows 11 taskbar (Capsules, Compact table or Minimal; DPI-aware, hides in fullscreen), a movable floating strip (Classic v1 table or Capsules) and a tabbed detail card opening on **Con agentes** by default. |
+| **Alerts** | A single source of truth for the taskbar, the strip, the card (**Avisos** tab with "N avisos · M equipos", one row per cause), the icon and the notifications. Info · Attention · Critical severities; thresholds are configurable. Any alert can be silenced for 1 h, 8 h or 24 h: meanwhile it counts nowhere and the tab shows it dimmed with "silenciado hasta …" (silenced until …). |
 | **Preferences…** | Native window with Barra · Tira flotante · Ficha · Contenido · Avisos tabs and a live preview drawn by the app's own renderers. |
 | **Unobtrusive** | Never steals focus, stays out of Alt+Tab and never covers the system flyouts. |
 | **Adaptive** | Up to four sizes per surface; Auto/1/2/3 columns, wheel and keyboard scrolling, and a maximum taskbar width with "+N equipos". |
@@ -93,9 +98,9 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 
 <img src="docs/capturas/02-icono-bandeja.png" alt="Icon states" width="560">
 
-**Detail card** ("Grande" size, the default):
+**Detail card** ("Grande" size, the default): CPU and RAM sparklines, "midiendo", forgotten sessions, quota forecast and, at the bottom, the mission to-dos.
 
-<img src="docs/capturas/04-ficha-grande.png" alt="Detail card" width="680">
+<img src="docs/capturas/10-ficha-novedades.png" alt="Detail card" width="680">
 
 **Menu** (right-click on the icon, the strip or the card): refresh now, pinned card, taskbar summary, floating strip, preferences, start with Windows and exit.
 
@@ -126,6 +131,14 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 
 <img src="docs/capturas/09-avisos.png" alt="Avisos tab" width="560">
 
+**Silencing and to-dos**: an alert silenced for 8 h, forgotten sessions and the mission to-dos expanded.
+
+<img src="docs/capturas/11-avisos-silenciar.png" alt="Silenced alerts and to-dos" width="560">
+
+**Context menus** of a machine and of an alert (right-click on the card).
+
+<img src="docs/capturas/12-menu-equipo.png" alt="Machine menu" width="300"> <img src="docs/capturas/13-menu-aviso.png" alt="Alert menu" width="260">
+
 </details>
 
 ## Architecture
@@ -144,6 +157,7 @@ flowchart LR
         REC["recolector.sh"]
         CUL["cuota.sh"]
         SL["statusline-command.sh<br/>run by Claude Code"]
+        ACC["accion.sh<br/>on request"]
         DATA[("~/.claude · ~/.codex")]
     end
 
@@ -160,6 +174,8 @@ flowchart LR
     SL -- "live quota" --> DATA
     REC -- "SSH · stdin" --> PSR
     REC -- "SSH · wsl.exe bash -s" --> CUR
+    EXE -. "right-click · wsl.exe" .-> ACC
+    ACC -. "SSH · stdin" .-> PSR
 ```
 
 | Component | Language | Runs on | Why there |
@@ -167,6 +183,8 @@ flowchart LR
 | `app/` → `PanelEquipos.exe` | C# (.NET 8, WinForms) | Windows on the main machine | The icon, strip and card are Windows windows. |
 | `recolector.sh` | Bash | Ubuntu on the main machine | The SSH keys and aliases live there. It runs every probe in parallel and merges quotas per account. |
 | `recursos.ps1` | PowerShell | Windows on each machine | CPU, RAM, GPU, disk, I/O, network and exit node are read from Windows. |
+| `colgados.ps1` | PowerShell | Windows on each machine | Shared filter for hung PowerShell processes: the probe uses it to count them and `accion.sh` to close them, so both see the same processes. |
+| `accion.sh` | Bash | Ubuntu on the main machine | Actions requested from the card (currently `accion.sh cerrar-colgados <machine> <maximum> <access>`). Same route as the probe: SSH or, on the local machine, Windows PowerShell. |
 | `cuota.sh` | Bash | Ubuntu on each machine | Claude Code and Codex keep accounts, quotas and sessions in `~/.claude` and `~/.codex`. |
 | `statusline/statusline-command.sh` | Bash | Ubuntu, inside Claude Code | Minimal status line. Besides drawing itself, it saves the live quota for the monitor. |
 
@@ -233,10 +251,30 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 | `tailscale` | The machine's Tailscale `HostName` or the first label of its DNS name (`tailscale status`). Ignored without Tailscale. |
 | `ssh` | `"local"` for the main machine, an alias from `~/.ssh/config` for the others, or `null` if there is no access. |
 | `distro` | Optional. WSL distribution on that machine where `cuota.sh` runs (default `Ubuntu`). If it is not running, the probe uses the first running distribution whose name starts the same (for example `Ubuntu-Recovered`). |
+| `midiendo` | Optional. A `pgrep -f` pattern looked up in that machine's Ubuntu. While it matches a process, the strip and the card show "midiendo" (measuring) on that machine. No pattern, nothing shown. |
+| `pendientes` | Optional. Path (`~/` allowed) of a Markdown file in that machine's Ubuntu holding a mission's to-dos. `{"archivo": "<path>"}` also works. |
+
+Example with the two new optional fields:
+
+```json
+{ "nombre": "Sobremesa", "tailscale": "sobremesa", "ssh": "sobremesa",
+  "midiendo": "python3 .*benchmark", "pendientes": "~/proyecto/PENDIENTES.md" }
+```
+
+`equipos.json` may also be an object with the list in `equipos` and the to-dos at the top level, naming the machine that holds the file:
+
+```json
+{
+  "equipos": [ { "nombre": "Sobremesa", "tailscale": "sobremesa", "ssh": "sobremesa" } ],
+  "pendientes": { "equipo": "Sobremesa", "archivo": "~/proyecto/PENDIENTES.md" }
+}
+```
+
+**Mission to-dos.** Every `## N. Title` section of the file is a to-do unless its title contains "(Hecho", "(Retirado", "(Cerrado", "(Resuelto" or "(Respondido" (case-insensitive), the title starts with those words in capitals ("RESUELTO el 13-12 …"), or its first paragraph starts with `**RESPONDIDO` or `**RESUELTO`. To-dos appear in the Avisos tab as Info "§N Title" and their count at the bottom of the card.
 
 **Without Tailscale** (LAN only) the collector still probes over SSH: a machine counts as online if it answers. With Tailscale, a machine reported offline is not probed and its last known data is shown.
 
-Preferences are changed in **Preferencias…** (tray menu) and saved atomically to `%LOCALAPPDATA%\PanelEquipos\ajustes.json` (schema v2; a v1 file is migrated automatically and a damaged one is moved aside as `ajustes.json.corrupto`).
+Preferences are changed in **Preferencias…** (tray menu) and saved atomically to `%LOCALAPPDATA%\PanelEquipos\ajustes.json` (schema v2; a v1 file is migrated automatically and a damaged one is moved aside as `ajustes.json.corrupto`). Silenced alerts are kept there too. The quota history for the forecast is a separate file, `historial-cuotas.json` in the same folder (bounded: at most one reading every 5 min and 400 per account).
 
 **Default alert rules** (all configurable):
 
@@ -250,6 +288,10 @@ Preferences are changed in **Preferencias…** (tray menu) and saved atomically 
 | Disk | < 20 % free | < 10 % free or < 15 GB |
 | Hung PowerShell (session 0, > 10 min, parent gone) | ≥ 20 | ≥ 100 |
 | Machine offline, Ubuntu stopped, stale data | Info (optionally Attention) | — |
+| Claude or Codex session waiting with no activity > 24 h | Info | — |
+| Mission to-do, to-do file not found | Info | — |
+
+A silenced alert (1 h, 8 h or 24 h) does not count on the taskbar, the strip, the badge, the icon or the notifications until it expires.
 
 ## Usage
 
@@ -259,6 +301,8 @@ Preferences are changed in **Preferencias…** (tray menu) and saved atomically 
 | Click the icon or the strip | Pins the card; close it with ✕. |
 | Drag the strip or the pinned card | Moves it; the position is remembered. |
 | Right-click | Menu: Actualizar ahora · Ficha fija en pantalla · Resumen en la barra de Windows · Tira flotante movible · Preferencias… · Iniciar con Windows · Salir. |
+| Right-click a machine on the card | Cerrar N PowerShell colgados… (asks for confirmation) · Copiar «ssh &lt;alias&gt;» · Copiar «ssh -t &lt;alias&gt; … tmux attach» (if it has tmux sessions). Windows SSH opens `cmd.exe`, so the copied command is `ssh -t <alias> wsl.exe -d <distro> tmux attach`. |
+| Right-click an alert, or "silenciar" on its row | Silence for 1 h · 8 h · 24 h, or remove the silence. |
 | Esc (pinned card) | Closes the card. Wheel, arrows, Page Up/Down, Home and End scroll it. |
 
 **Reading the figures**
@@ -269,6 +313,10 @@ Preferences are changed in **Preferencias…** (tray menu) and saved atomically 
 - System: `OK`, or the most severe resource alert (for example `RAM 90 %`).
 - `⚠ hace X min` in the header, taskbar and strip: the monitor's data has not been refreshed for more than 4 min.
 - `↺`: that quota window has already reset since the last read.
+- "1 olvidada · 2 d" next to the sessions: one session waiting with no activity for 2 days.
+- "a este ritmo, se agota jue 18:00" next to the reset: at the pace of the last 24 h of readings, the weekly window reaches 100 % before it resets. Not shown if it does not run out earlier or with too little data (fewer than 4 readings over 3 h).
+- The thin line inside CPU and RAM is their last 2 h, in the colour of the current band.
+- "midiendo": a process on that machine matches its `midiendo` pattern.
 - Offline machines are hidden from the strip; the card lists them as "Desconectado · visto hace X" (offline · last seen X ago) with Tailscale, or "No responde" without it.
 
 ## Where each figure comes from
@@ -283,6 +331,12 @@ Preferences are changed in **Preferencias…** (tray menu) and saved atomically 
 | Codex sessions and subagents | `codex` processes; working = their last turn started and has not finished. |
 | Resources | Windows CIM counters (language-independent) and `nvidia-smi`. |
 | Network | `tailscale.exe status --json`, if installed. Without it, a machine counts as online if it answered in this read. |
+| Forgotten sessions | Claude: a live session that is not `busy`; its last activity is the latest of process start, `statusUpdatedAt` and the last write to its transcript. Codex: interactive processes (neither `exec` nor `app-server`), each with the interactive rollouts of its folder created after it started; when in doubt it is not flagged. |
+| Quota forecast | `historial-cuotas.json`: weekly readings per account; least-squares slope over the last 24 h. |
+| Sparklines | Readings from the last 2 hours, in memory (lost when the app closes). |
+| Measuring | `pgrep -f "<pattern>"` in the machine's Ubuntu; only with a current reading. |
+| Mission to-dos | `cuota.sh` reads the Markdown file from the `pendientes` field in its machine's Ubuntu (titles and the start of the first paragraph). |
+| tmux sessions | `tmux list-sessions` in the machine's Ubuntu. |
 
 ## Repository layout
 
@@ -294,6 +348,8 @@ agent-fleet-monitor/
 ├── recolector.sh                runs the probes and returns one JSON document
 ├── cuota.sh                     Ubuntu probe: accounts, quotas (5 h & 7 d), sessions and subagents
 ├── recursos.ps1                 Windows probe: resources, GPU, network and exit node
+├── colgados.ps1                 shared filter for hung PowerShell processes (probe and accion.sh)
+├── accion.sh                    actions from the card: close hung PowerShell processes
 ├── consulta.py                  optional terminal summary CLI (`python3 consulta.py`)
 ├── obsidian.sh                  copies the code into an Obsidian vault (optional)
 ├── statusline/
@@ -301,7 +357,7 @@ agent-fleet-monitor/
 ├── docs/
 │   ├── icon.png                 application icon
 │   └── capturas/                README screenshots (anonymised)
-├── tests/test_sondas.py         probe tests with simulated ssh/powershell/tailscale
+├── tests/                       probe and accion.sh tests with simulated ssh/powershell/tailscale
 └── app/                         PanelEquipos.exe (.NET 8, WinForms)
     ├── agent-fleet-monitor.ico  embedded Windows application icon
     ├── Program.cs               single instance and capture modes
@@ -321,7 +377,7 @@ agent-fleet-monitor/
 ~/.dotnet/dotnet publish app/PanelEquipos.csproj -c Release -o app/out
 
 # Tests
-bash -n cuota.sh recolector.sh obsidian.sh && python3 -m py_compile consulta.py
+bash -n cuota.sh recolector.sh accion.sh obsidian.sh && python3 -m py_compile consulta.py
 python3 -m unittest discover -s tests -v
 ~/.dotnet/dotnet test app/PanelEquipos.Core.Tests
 
@@ -340,7 +396,8 @@ To replace the installed `.exe`, close it first; Windows takes a few seconds to 
 - **No credentials.** The probes read the email, plan and quota; they never copy, print or store tokens. Only `~/.claude.json` and `~/.codex/auth.json` are read.
 - **No details of your network in the repository.** `equipos.json` and the Obsidian path (`.obsidian-dir`) are local and listed in `.gitignore`, along with keys, `.env`, `auth.json` and state JSON files.
 - **Anonymised screenshots.** `--capturas` replaces machines, emails, exit node and relay before drawing, and masks the emails on top of that.
-- **Read only.** The monitor changes nothing on the machines it queries. SSH runs in `BatchMode`: no passwords, no prompts.
+- **Read only, except for one explicit action.** The monitor changes nothing on the machines it queries. The single exception is "Cerrar PowerShell colgados" in a machine's menu: it asks for confirmation and closes at most the N confirmed, oldest first. It only touches processes that match the `colgados.ps1` filter and also carry the probe's command line (`-NoProfile -NonInteractive -EncodedCommand`) under a consistent parent `cmd.exe`: each chosen `powershell.exe`, its `conhost.exe` and its `cmd.exe` only when it has no other children. If the machine's access in `equipos.json` changed since the reading, it does nothing. Each process is opened by its id, checked through that same handle to still be the same (name and start time) and closed with it. SSH runs in `BatchMode`: no passwords, no prompts.
+- **To-dos and patterns stay local.** The `pendientes` path and the `midiendo` pattern live in `equipos.json`; screenshots replace the mission titles with generic text.
 
 Before every `push`:
 
@@ -358,6 +415,9 @@ git diff --cached | grep -n -E 'gh[pousr]_|github_pat_|sk-|eyJ[A-Za-z0-9_-]{15,}
 | The GPU is slow or missing | Without `nvidia-smi`, the Windows counters are used and take about 10 s. |
 | A second copy will not start | By design: only one instance can run. |
 | Your distribution is not called `Ubuntu` | Set it in Preferences › Avisos (main machine) and in the `distro` field of `equipos.json` (other machines). |
+| "midiendo" never shows | The pattern is matched with `pgrep -f` in that machine's Ubuntu, not in its Windows, and only counts with a current reading (Ubuntu running). |
+| "Cerrar colgados" leaves processes behind | The notification says how many could not be closed. On the other machines an administrator's SSH session is elevated; on the main machine the PowerShell started from WSL is not: close them from an elevated PowerShell. |
+| No quota forecast | It needs at least 4 readings over 3 h since the last reset, with the app running; the history lives in `historial-cuotas.json`. |
 
 ## License
 
