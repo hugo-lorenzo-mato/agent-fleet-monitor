@@ -230,6 +230,13 @@ public static class Avisos
             Add(sd, "disco", $"Disco con {Texto.PctEsp(r.DiscoLibrePct)} libre",
                 $"{Texto.Num(r.DiscoLibre ?? 0, "0")} GB libres de {Texto.Num(r.DiscoTot ?? 0, "0")} GB", $"Disco {Texto.Pct(r.DiscoPct)}");
 
+        // Procesos colgados: cada uno retiene memoria hasta que alguien los cierra.
+        if (r.Colgados is int col && col >= u.ColgadosAtencion)
+            Add(col >= u.ColgadosCritico ? Severidad.Critico : Severidad.Atencion, "colgados",
+                $"{col} PowerShell colgados",
+                "Sesión 0 de Windows, más de 10 min y sin proceso padre vivo: ciérralos para liberar memoria",
+                $"PS colgados {col}");
+
         // Carga sostenida: CPU, E/S y GPU
         void Carga(string metrica, string nombre, double? pct, string femenino = "")
         {

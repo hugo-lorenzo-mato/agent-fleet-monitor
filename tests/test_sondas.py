@@ -278,6 +278,11 @@ class Recolector(unittest.TestCase):
         cabecera = (self.falso / "sobremesa.ps-cabecera").read_text().strip()
         self.assertEqual(cabecera, "$Distro = 'Ubuntu-24.04'")
 
+    def test_cuota_se_lee_en_la_distro_activa_que_informa_la_sonda(self):
+        self.poner("sobremesa", dict(RECURSOS, distro_activa="Ubuntu-Recuperado"), ubuntu())
+        self.ejecutar([{"nombre": "Sobremesa", "tailscale": "", "ssh": "sobremesa"}])
+        self.assertIn("wsl.exe -d Ubuntu-Recuperado ", self.ssh_log())
+
     def test_cache_antigua_de_codex_con_cinco_horas_como_semanal(self):
         codex = {"at": AHORA - 60, "pct": 91, "reset": AHORA + 3600, "ventana_min": 300,
                  "cinco": {"at": AHORA - 60, "pct": 91, "reset": AHORA + 3600, "ventana_min": 300}}

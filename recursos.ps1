@@ -66,7 +66,26 @@ if (Test-Path $ts) {
 
 $env:WSL_UTF8 = '1'
 $running = @(& wsl.exe -l --running -q 2>$null) | ForEach-Object { $_.Trim([char]0, ' ') }
-$wsl = [bool]($running -contains $Distro)
+# Si la distro configurada no esta en marcha, vale la primera en marcha cuyo nombre empiece igual
+# (p. ej. Ubuntu -> Ubuntu-Recuperado tras restaurar un disco): asi no se pierde la lectura.
+# Siempre texto o $null: un pipeline vacio daria AutomationNull, que ConvertTo-Json escribe como {}.
+$activa = $null
+if ($running -contains $Distro) { $activa = [string]$Distro }
+else { $cand = @($running | Where-Object { $_ -like "$Distro*" }); if ($cand.Count -gt 0) { $activa = [string]$cand[0] } }
+$wsl = [bool]$activa
+
+# powershell.exe colgados en la sesion 0: mas de 10 min y su cmd.exe padre ya sin padre vivo (sondas
+# por SSH cortadas antes de tiempo). Uno o dos son normales; cientos agotan la memoria del equipo.
+$colgados = $null
+try {
+  $limite = (Get-Date).AddMinutes(-10)
+  $procs = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, SessionId, CreationDate -ErrorAction Stop)
+  $porId = @{}; foreach ($q in $procs) { $porId[[int]$q.ProcessId] = $q }
+  $colgados = @($procs | Where-Object {
+      $_.Name -eq 'powershell.exe' -and $_.SessionId -eq 0 -and $_.CreationDate -lt $limite -and
+      ($padre = $porId[[int]$_.ParentProcessId]) -and $padre.Name -eq 'cmd.exe' -and
+      -not $porId.ContainsKey([int]$padre.ParentProcessId) }).Count
+} catch {}
 
 [pscustomobject]@{
   cpu        = if ($null -ne $cpuMedia) { [int]$cpuMedia } else { $null }
@@ -84,5 +103,7 @@ $wsl = [bool]($running -contains $Distro)
   gpu        = $gpu
   salida     = $exit
   distro     = $Distro
+  distro_activa = $activa
   ubuntu     = $wsl
+  colgados   = $colgados
 } | ConvertTo-Json -Compress

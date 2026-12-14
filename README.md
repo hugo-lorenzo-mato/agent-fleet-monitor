@@ -73,7 +73,7 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 |---|---|
 | **Quotas per machine** | Claude's 5-hour, weekly and per-model limits; Codex's weekly limit. Accounts shared between machines are merged and marked "también en X" (also on X). |
 | **Sessions and subagents** | `×N` open sessions (white if any is working) and `+N` subagents working. Idle subagents are not counted. |
-| **Resources** | CPU, RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, disk < 20 % free. |
+| **Resources** | CPU, RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. |
 | **Tailscale (optional)** | Online or not, direct or relayed connection, exit node and last seen. |
 | **Always at hand** | Tray icon with the highest fresh quota, a summary integrated inside the Windows 11 taskbar (Capsules, Compact table or Minimal; DPI-aware, hides in fullscreen), a movable floating strip (Classic v1 table or Capsules) and a tabbed detail card opening on **Con agentes** by default. |
 | **Alerts** | A single source of truth for the taskbar, the strip, the card (**Avisos** tab with "N avisos · M equipos", one row per cause), the icon and the notifications. Info · Attention · Critical severities; thresholds are configurable. |
@@ -232,7 +232,7 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 | `nombre` | Name shown in the monitor. |
 | `tailscale` | The machine's Tailscale `HostName` or the first label of its DNS name (`tailscale status`). Ignored without Tailscale. |
 | `ssh` | `"local"` for the main machine, an alias from `~/.ssh/config` for the others, or `null` if there is no access. |
-| `distro` | Optional. WSL distribution on that machine where `cuota.sh` runs (default `Ubuntu`). |
+| `distro` | Optional. WSL distribution on that machine where `cuota.sh` runs (default `Ubuntu`). If it is not running, the probe uses the first running distribution whose name starts the same (for example `Ubuntu-Recovered`). |
 
 **Without Tailscale** (LAN only) the collector still probes over SSH: a machine counts as online if it answers. With Tailscale, a machine reported offline is not probed and its last known data is shown.
 
@@ -248,6 +248,7 @@ Preferences are changed in **Preferencias…** (tray menu) and saved atomically 
 | CPU, GPU, disk I/O | ≥ 85 % over 2 consecutive reads | — |
 | GPU temperature | ≥ 80 °C | ≥ 87 °C |
 | Disk | < 20 % free | < 10 % free or < 15 GB |
+| Hung PowerShell (session 0, > 10 min, parent gone) | ≥ 20 | ≥ 100 |
 | Machine offline, Ubuntu stopped, stale data | Info (optionally Attention) | — |
 
 ## Usage

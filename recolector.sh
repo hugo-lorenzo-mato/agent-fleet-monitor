@@ -122,7 +122,9 @@ sonda() {  # sonda <prefijo tmp> <ssh|local> <distro>
     script_ps "$distro" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "powershell -NoProfile -NonInteractive -EncodedCommand $PS_BOOT" 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
     if objeto_valido "$f.res" && [ "$(jq -r '.ubuntu' "$f.res" 2>/dev/null)" = "true" ]; then
-      timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "wsl.exe -d $distro --exec bash -s -- $consulta" <"$CUOTA_SH" 2>/dev/null \
+      # La sonda dice que distro esta en marcha (puede ser una variante de la configurada).
+      local activa; activa=$(jq -r '.distro_activa // empty' "$f.res" 2>/dev/null); activa=${activa//[^A-Za-z0-9._-]/}
+      timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "wsl.exe -d ${activa:-$distro} --exec bash -s -- $consulta" <"$CUOTA_SH" 2>/dev/null \
         | tr -d '\r' | grep '^{' | tail -1 >"$f.ubu"
     fi
   fi

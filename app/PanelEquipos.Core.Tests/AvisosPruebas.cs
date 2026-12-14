@@ -335,4 +335,19 @@ public class AvisosPruebas
         Assert.Equal("Q95", av.Equipo);
         Assert.Equal(Severidad.Critico, av.Severidad);
     }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(19, null)]
+    [InlineData(20, Severidad.Atencion)]
+    [InlineData(100, Severidad.Critico)]
+    public void PowerShellColgados_AvisaPorUmbral(int colgados, Severidad? esperada)
+    {
+        var q = ConRecursos("Equipo C");
+        q.Recursos!.Colgados = colgados;
+        var r = Evaluar(Flota(q));
+        var av = r.Activos.SingleOrDefault(a => a.Clave == "rec|Equipo C|colgados");
+        Assert.Equal(esperada, av?.Severidad);
+        if (av != null) Assert.Contains($"{colgados} PowerShell colgados", av.Titulo);
+    }
 }

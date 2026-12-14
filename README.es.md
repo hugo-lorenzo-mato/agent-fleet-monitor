@@ -71,7 +71,7 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 |---|---|
 | **Cuotas por equipo** | Ventana de 5 h, semanal y límites por modelo de Claude; semanal de Codex. Las cuentas compartidas entre equipos se fusionan y se indica «también en X». |
 | **Sesiones y subagentes** | `×N` sesiones abiertas (en blanco si alguna trabaja) y `+N` subagentes trabajando. Un subagente en espera no cuenta. |
-| **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, disco con < 20 % libre. |
+| **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. |
 | **Tailscale (opcional)** | Conectado o no, conexión directa o por relé, nodo de salida y última vez visto. |
 | **Siempre a mano** | Icono con la cuota fresca más alta, resumen integrado dentro de la barra de Windows 11 (Cápsulas, Tabla compacta o Mínimo; escala con el DPI y se oculta en pantalla completa), tira flotante movible (Tabla clásica v1 o Cápsulas) y ficha con pestañas que abre en **Con agentes** por defecto. |
 | **Avisos** | Una sola fuente de verdad para la barra, la tira, la ficha (pestaña **Avisos** con «N avisos · M equipos», una fila por causa) el icono y los globos. Severidades Info · Atención · Crítico; los umbrales se configuran. |
@@ -230,7 +230,7 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 | `nombre` | Nombre visible en el panel. |
 | `tailscale` | `HostName` del equipo en Tailscale o primera parte de su nombre DNS (`tailscale status`). Sin Tailscale se ignora. |
 | `ssh` | `"local"` para el equipo principal, un alias de `~/.ssh/config` para los demás o `null` si no hay acceso. |
-| `distro` | Opcional. Distribución de WSL de ese equipo donde corre `cuota.sh` (por defecto `Ubuntu`). |
+| `distro` | Opcional. Distribución de WSL de ese equipo donde corre `cuota.sh` (por defecto `Ubuntu`). Si no está en marcha, la sonda usa la primera en marcha cuyo nombre empiece igual (por ejemplo `Ubuntu-Recuperado`). |
 
 **Sin Tailscale** (solo red local) el recolector sondea igualmente por SSH: un equipo cuenta como conectado si responde. Con Tailscale, uno que figura desconectado no se sondea y se muestran sus últimos datos.
 
@@ -246,6 +246,7 @@ Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se gu
 | CPU, GPU, E/S de disco | ≥ 85 % en 2 lecturas seguidas | — |
 | Temperatura de GPU | ≥ 80 °C | ≥ 87 °C |
 | Disco | < 20 % libre | < 10 % libre o < 15 GB |
+| PowerShell colgados (sesión 0, > 10 min, sin padre) | ≥ 20 | ≥ 100 |
 | Equipo desconectado, Ubuntu apagado, datos viejos | Info (opcionalmente Atención) | — |
 
 ## Uso

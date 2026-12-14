@@ -84,6 +84,10 @@ public sealed class Recursos
     [JsonPropertyName("salida")] public string? Salida { get; set; }
     [JsonPropertyName("distro")] public string? Distro { get; set; }
     [JsonPropertyName("ubuntu")] public bool? Ubuntu { get; set; }
+    /// <summary>Distro de WSL que la sonda encontró en marcha (puede diferir de <see cref="Distro"/>).</summary>
+    [JsonPropertyName("distro_activa")] public string? DistroActiva { get; set; }
+    /// <summary>powershell.exe colgados en la sesión 0 de Windows (sondas SSH cortadas).</summary>
+    [JsonPropertyName("colgados")] public int? Colgados { get; set; }
 
     /// Sin total o sin libre no hay porcentaje (nunca un 0 % inventado).
     [JsonIgnore] public double? RamPct => RamTot is > 0 && RamLibre is double l ? (RamTot.Value - l) / RamTot.Value * 100 : null;

@@ -33,6 +33,9 @@ public sealed class Umbrales
     public double TempGpuCritico { get; set; } = 87;
 
     // --- Disco (por espacio LIBRE) ------------------------------------------
+    /// <summary>powershell.exe colgados a partir de los que se avisa (atención y crítico).</summary>
+    public int ColgadosAtencion { get; set; } = 20;
+    public int ColgadosCritico { get; set; } = 100;
     public double DiscoLibreCriticoPct { get; set; } = 10;
     public double DiscoLibreCriticoGb { get; set; } = 15;
     public double DiscoLibreAtencionPct { get; set; } = 20;
