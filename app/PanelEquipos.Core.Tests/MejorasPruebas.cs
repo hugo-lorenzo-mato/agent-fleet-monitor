@@ -352,6 +352,27 @@ public class MejorasPruebas
         Assert.Empty(h.Serie("Nadie", "cpu", fin));
     }
 
+    [Fact]
+    public void Recursos_registra_gpu_disco_es_y_red_y_omite_lo_que_falta()
+    {
+        var h = new HistorialRecursos();
+        var q = Vivo("Sobremesa");
+        var r = q.Recursos!;
+        r.Gpu = new Gpu { Pct = 40, VramTot = 8, VramUsada = 2 };
+        r.DiscoActivo = 12; r.RedRx = 2_000_000;
+        var e = Flota(q); e.Generado = Ahora; h.Registrar(e);
+        Assert.Equal(40, Assert.Single(h.Serie("Sobremesa", "gpu", Ahora)).V);
+        Assert.Equal(r.DiscoPct!.Value, Assert.Single(h.Serie("Sobremesa", "disco", Ahora)).V, 3);
+        Assert.Equal(12, Assert.Single(h.Serie("Sobremesa", "es", Ahora)).V);
+        Assert.Equal(2_000_000, Assert.Single(h.Serie("Sobremesa", "red", Ahora)).V);
+
+        r.Gpu = null; r.RedRx = null;
+        e = Flota(q); e.Generado = Ahora + 60; h.Registrar(e);
+        Assert.Single(h.Serie("Sobremesa", "gpu", Ahora + 60));   // sin GPU: no añade punto
+        Assert.Single(h.Serie("Sobremesa", "red", Ahora + 60));
+        Assert.Equal(2, h.Serie("Sobremesa", "es", Ahora + 60).Count);
+    }
+
     // ---- Icono de la bandeja ------------------------------------------------------
     [Theory]
     [InlineData(null, null, TramoIcono.Gris)]

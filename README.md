@@ -98,7 +98,7 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 
 <img src="docs/capturas/02-icono-bandeja.png" alt="Icon states" width="560">
 
-**Detail card** ("Grande" size, the default): CPU and RAM sparklines, "midiendo", forgotten sessions, quota forecast and, at the bottom, the mission to-dos.
+**Detail card** ("Grande" size, the default): sparklines in every metric card, "midiendo", forgotten sessions, quota forecast and, at the bottom, the mission to-dos.
 
 <img src="docs/capturas/10-ficha-novedades.png" alt="Detail card" width="680">
 
@@ -315,7 +315,7 @@ A silenced alert (1 h, 8 h or 24 h) does not count on the taskbar, the strip, th
 - `↺`: that quota window has already reset since the last read.
 - "1 olvidada · 2 d" next to the sessions: one session waiting with no activity for 2 days.
 - "a este ritmo, se agota jue 18:00" next to the reset: at the pace of the last 24 h of readings, the weekly window reaches 100 % before it resets. Not shown if it does not run out earlier or with too little data (fewer than 4 readings over 3 h).
-- The thin line inside CPU and RAM is their last 2 h, in the colour of the current band.
+- The thin line at the bottom of each metric card (CPU, RAM, GPU, disk, I/O and network) is its last 2 h. Percentages use a 0–100 scale in the colour of the current band; network has no fixed ceiling, so it is scaled to its own peak in the window and drawn in a neutral colour.
 - "midiendo": a process on that machine matches its `midiendo` pattern.
 - Offline machines are hidden from the strip; the card lists them as "Desconectado · visto hace X" (offline · last seen X ago) with Tailscale, or "No responde" without it.
 

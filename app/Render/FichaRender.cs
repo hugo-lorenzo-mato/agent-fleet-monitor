@@ -659,7 +659,9 @@ internal sealed class FichaRender
         Font fEq = l.F("equipo"), fBig = l.F("numgrande"), fNp = l.F("numpeq"), fP = l.F("peq");
 
         int hBand = fEq.Height + l.S(18);
-        int hCeldas = fBig.Height + fNp.Height + l.S(16);
+        // Franja fina al pie de cada tarjeta para su mini-grafica de 2 h (solo si hay historial).
+        int hGraf = HistRecursos != null ? l.S(9) : 0;
+        int hCeldas = fBig.Height + fNp.Height + l.S(16) + hGraf;
         int hBody = l.S(10) + hCeldas + l.S(10) + FilasCuota(l.Medidor(), q, 0, 0, 0);
         if (q.UbuntuActivo == false && q.TieneAgentes) hBody += fP.Height + l.S(8);
         int hTotal = hBand + hBody + l.S(4);
@@ -746,11 +748,15 @@ internal sealed class FichaRender
             l.Texto(val, fBig, sev != null ? ac : Formato.Texto, cx + cellW - l.S(8), l.YEnBase(fBig, yBaseCelda), derecha: true);
             int ySub = py + fBig.Height + l.S(2);
             if (sub.Length > 0) l.Texto(sub, fNp, Formato.Tenue, px, ySub, cellW - l.S(16), corta: true);
-            if (lbl is "CPU" or "RAM")
+            if (hGraf > 0 && MetricaDe(lbl) is string met)
             {
-                int xg = sub.Length > 0 ? px + l.Ancho(sub, fNp) + l.S(8) : px;
-                var rg = new Rectangle(xg, ySub + l.S(2), cx + cellW - l.S(8) - xg, fNp.Height - l.S(3));
-                MiniGrafica(l, q.Nombre, lbl == "CPU" ? "cpu" : "ram", rg, lbl == "CPU" ? r.Cpu : r.RamPct);
+                // A todo lo ancho de la tarjeta, bajo el texto: igual en todas las metricas.
+                var rg = new Rectangle(px, y + hCeldas - l.S(6) - hGraf, cellW - l.S(16), hGraf);
+                double? actual = met switch
+                {
+                    "cpu" => r.Cpu, "ram" => r.RamPct, "gpu" => r.Gpu?.Pct, "disco" => r.DiscoPct, "es" => r.DiscoActivo, _ => null,
+                };
+                MiniGrafica(l, q.Nombre, met, rg, actual);
             }
         }
         l.FondoTexto = Formato.Tarjeta;
@@ -776,18 +782,28 @@ internal sealed class FichaRender
         return l.Pastilla("midiendo", f, Formato.Tenue, Formato.Atenuar(Formato.Codex, fondo, 0.12), x, yh + (fEq.Height - h) / 2, l.S(6), l.S(2), l.S(7));
     }
 
-    /// Mini-grafica de las ultimas 2 h (CPU o RAM): linea fina sin ejes en el
-    /// hueco libre de la segunda linea de la celda, en el color del tramo actual.
+    static string? MetricaDe(string etiqueta) => etiqueta switch
+    {
+        "CPU" => "cpu", "RAM" => "ram", "GPU" => "gpu", "DISCO" => "disco", "E/S" => "es", "RED" => "red", _ => null,
+    };
+
+    /// Mini-grafica de las ultimas 2 h: linea fina sin ejes en el hueco libre de
+    /// la segunda linea de la celda. Los porcentajes van en escala 0-100 y en el
+    /// color de su tramo; la red, que no es un porcentaje, se escala a su propio
+    /// maximo de la ventana y va en color neutro.
     void MiniGrafica(Lienzo l, string equipo, string metrica, Rectangle r, double? actual)
     {
-        if (!l.Pinta || HistRecursos is null || r.Width < l.S(22) || r.Height < l.S(6)) return;
+        if (!l.Pinta || HistRecursos is null || r.Width < l.S(22) || r.Height < l.S(5)) return;
         var serie = HistRecursos.Serie(equipo, metrica, Ahora);
         if (serie.Count < 2) return;
+        bool relativa = metrica == "red";
+        double tope = relativa ? Math.Max(1, serie.Max(p => p.V)) : 100;
         long t0 = Ahora - HistorialRecursos.Ventana;
         var pts = serie.Select(p => new PointF(
             r.Left + (float)Math.Clamp((p.T - t0) / (double)HistorialRecursos.Ventana, 0, 1) * r.Width,
-            r.Bottom - (float)(Math.Clamp(p.V, 0, 100) / 100.0) * r.Height)).ToArray();
-        Color c = Formato.Atenuar(Formato.PorPorcentaje(actual ?? serie[^1].V), Formato.Celda, 0.85);
+            r.Bottom - (float)(Math.Clamp(p.V / tope, 0, 1)) * r.Height)).ToArray();
+        Color c = relativa ? Formato.Atenuar(Formato.Tenue, Formato.Celda, 0.85)
+            : Formato.Atenuar(Formato.PorPorcentaje(actual ?? serie[^1].V), Formato.Celda, 0.85);
         l.Polilinea(c, pts, Math.Max(1f, l.S(1.2)));
     }
 

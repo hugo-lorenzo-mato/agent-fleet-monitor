@@ -96,7 +96,7 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 
 <img src="docs/capturas/02-icono-bandeja.png" alt="Estados del icono" width="560">
 
-**Ficha de detalle** (tamaño «Grande», el predeterminado): mini-gráficas de CPU y RAM, «midiendo», sesiones olvidadas, previsión de la cuota y, al pie, los pendientes de la misión.
+**Ficha de detalle** (tamaño «Grande», el predeterminado): mini-gráficas en todas las tarjetas de métricas, «midiendo», sesiones olvidadas, previsión de la cuota y, al pie, los pendientes de la misión.
 
 <img src="docs/capturas/10-ficha-novedades.png" alt="Ficha de detalle" width="680">
 
@@ -313,7 +313,7 @@ Un aviso silenciado (1 h, 8 h o 24 h) no cuenta en la barra, la tira, la insigni
 - `↺`: la ventana de esa cuota ya se ha reiniciado desde la última lectura.
 - «1 olvidada · 2 d» junto a las sesiones: una sesión en espera y sin actividad desde hace 2 días.
 - «a este ritmo, se agota jue 18:00» junto al reinicio: al ritmo de las últimas 24 h de lecturas, la semanal llega al 100 % antes de reiniciarse. No sale si no se agota antes o si hay pocos datos (menos de 4 lecturas en 3 h).
-- La línea fina dentro de CPU y RAM son sus últimas 2 h, en el color del tramo actual.
+- La línea fina al pie de cada tarjeta de métricas (CPU, RAM, GPU, disco, E/S y red) son sus últimas 2 h. Los porcentajes van en escala 0–100 y en el color del tramo actual; la red no tiene techo fijo, así que se escala a su propio máximo de la ventana y va en color neutro.
 - «midiendo»: en ese equipo hay un proceso que casa con su patrón `midiendo`.
 - Los equipos desconectados no salen en la tira; en la ficha aparecen como «Desconectado · visto hace X» (con Tailscale) o «No responde» (sin él).
 

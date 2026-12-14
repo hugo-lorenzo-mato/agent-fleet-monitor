@@ -104,7 +104,15 @@ internal static class Capturas
                 cpu[q.Nombre] = c;
                 double ram = (r.RamPct ?? 50) - i * 0.06 + Math.Sin(i / 9.0) * 2;
                 double tot = r.RamTot ?? 16;
-                paso.Equipos.Add(new Equipo { Nombre = q.Nombre, Recursos = new Recursos { Cpu = c, RamTot = tot, RamLibre = tot * (1 - Math.Clamp(ram, 1, 100) / 100) } });
+                double ola = Math.Sin(i / 7.0) * 0.5 + 0.5;
+                paso.Equipos.Add(new Equipo { Nombre = q.Nombre, Recursos = new Recursos
+                {
+                    Cpu = c, RamTot = tot, RamLibre = tot * (1 - Math.Clamp(ram, 1, 100) / 100),
+                    Gpu = r.Gpu is { } g0 ? new Gpu { Nombre = g0.Nombre, Pct = i == 0 ? g0.Pct : Math.Clamp((g0.Pct ?? 5) + (rnd.NextDouble() - 0.5) * 20, 0, 100), VramTot = g0.VramTot, VramUsada = g0.VramUsada } : null,
+                    DiscoTot = r.DiscoTot, DiscoLibre = r.DiscoLibre is double dl0 ? dl0 + i * 0.05 : null,
+                    DiscoActivo = i == 0 ? r.DiscoActivo : Math.Clamp((r.DiscoActivo ?? 2) + ola * 15 * rnd.NextDouble(), 0, 100),
+                    RedRx = i == 0 ? r.RedRx : (long)((r.RedRx ?? 10_000) * (0.3 + ola * 1.5 * rnd.NextDouble())),
+                } });
             }
             h.Registrar(paso);
         }
