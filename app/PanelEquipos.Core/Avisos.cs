@@ -113,6 +113,12 @@ public static class Avisos
     public static Severidad? NivelTemp(double? t, Umbrales u) =>
         t is not double x ? null : x >= u.TempGpuCritico ? Severidad.Critico : x >= u.TempGpuAtencion ? Severidad.Atencion : null;
 
+    public static Severidad? NivelTempCpu(double? t, Umbrales u) =>
+        t is not double x ? null : x >= u.TempCpuCritico ? Severidad.Critico : x >= u.TempCpuAtencion ? Severidad.Atencion : null;
+
+    public static Severidad? NivelTempDisco(double? t, Umbrales u) =>
+        t is not double x ? null : x >= u.TempDiscoCritico ? Severidad.Critico : x >= u.TempDiscoAtencion ? Severidad.Atencion : null;
+
     public static Severidad? NivelDisco(Recursos? r, Umbrales u)
     {
         if (r?.DiscoLibrePct is not double lp || r.DiscoLibre is not double gb) return null;
@@ -306,6 +312,20 @@ public static class Avisos
         }
         Carga("cpu", "CPU", r.Cpu);
         Carga("es", "E/S de disco", r.DiscoActivo, "a");
+
+        // Temperatura del procesador: sostenida, porque los picos de segundos son normales.
+        var tc = NivelTempCpu(r.Temp?.Cpu, u);
+        if (racha($"{n}|tempcpu", tc != null) >= u.LecturasCarga && tc is { } stc && r.Temp?.Cpu is double vc)
+            // La racha cuenta lecturas sobre el umbral de atención; el crítico es solo la última.
+            Add(stc, "tempcpu", $"CPU a {Texto.Num(vc)} °C",
+                (u.LecturasCarga > 1 ? $"{u.LecturasCarga} lecturas seguidas " : "") + $"≥ {Texto.Num(u.TempCpuAtencion)} °C"
+                    + (stc == Severidad.Critico ? $" · la última ≥ {Texto.Num(u.TempCpuCritico)} °C" : ""),
+                $"CPU {Texto.Num(vc)}°C");
+        // Temperatura del disco: cambia despacio, se avisa en la primera lectura.
+        if (NivelTempDisco(r.Temp?.Disco, u) is { } std && r.Temp?.Disco is double vd)
+            Add(std, "tempdisco", $"Disco a {Texto.Num(vd)} °C",
+                $"≥ {Texto.Num(std == Severidad.Critico ? u.TempDiscoCritico : u.TempDiscoAtencion)} °C",
+                $"Disco {Texto.Num(vd)}°C");
 
         if (r.Gpu is { EsDedicada: true } gp)
         {

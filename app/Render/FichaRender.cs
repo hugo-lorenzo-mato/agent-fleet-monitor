@@ -712,7 +712,8 @@ internal sealed class FichaRender
         int y = y0 + hBand + l.S(10);
         var celdas = new List<(string lbl, string val, string sub, Severidad? sev)>
         {
-            ("CPU", Formato.Pct(r.Cpu), "", Avisos_NivelCarga(r.Cpu)),
+            // La temperatura colorea la celda solo con su aviso activo (sostenida), no por un pico.
+            ("CPU", Formato.Pct(r.Cpu), r.Temp?.Cpu is double tc ? $"{tc:0}°" : "", Max(Avisos_NivelCarga(r.Cpu), SevAviso(avisosRec, "tempcpu"))),
             ("RAM", Formato.Pct(r.RamPct), r.RamUsada is double ru && r.RamTot is double rt ? $"{ru.ToString("0.#", Formato.Es)}/{rt:0} GB" : "", PanelEquipos.Avisos.NivelRam(r.RamPct, u)),
         };
         if (r.Gpu is { EsDedicada: true } gp)
@@ -724,7 +725,9 @@ internal sealed class FichaRender
         }
         string discoSub = r.DiscoLibre is double dl
             ? (dl >= 1000 ? $"{(dl / 1000.0).ToString("0.#", Formato.Es)} TB libres" : $"{dl:0} GB libres") : "";
-        celdas.Add(("DISCO", Formato.Pct(r.DiscoPct), discoSub, PanelEquipos.Avisos.NivelDisco(r, u)));
+        // Delante: si el texto no cabe se corta por el final y la temperatura se sigue viendo.
+        if (r.Temp?.Disco is double td) discoSub = $"{td:0}°" + (discoSub.Length > 0 ? " · " + discoSub : "");
+        celdas.Add(("DISCO", Formato.Pct(r.DiscoPct), discoSub, Max(PanelEquipos.Avisos.NivelDisco(r, u), SevAviso(avisosRec, "tempdisco"))));
         if (r.DiscoActivo is double da)
             celdas.Add(("E/S", Formato.Pct(da), $"↓{Formato.TasaCorta(r.DiscoLee)} ↑{Formato.TasaCorta(r.DiscoEsc)}", Avisos_NivelCarga(da)));
         if (r.RedRx != null)
@@ -773,6 +776,15 @@ internal sealed class FichaRender
     }
 
     Severidad? Avisos_NivelCarga(double? pct) => PanelEquipos.Avisos.NivelCarga(pct, Umbrales);
+
+    /// Severidad del aviso activo de una metrica del equipo (clave «rec|equipo|metrica»), o null.
+    static Severidad? SevAviso(IEnumerable<Aviso> avisos, string metrica)
+    {
+        Severidad? s = null;
+        foreach (var a in avisos)
+            if (a.Clave.EndsWith("|" + metrica, StringComparison.Ordinal) && (s is null || a.Severidad > s)) s = a.Severidad;
+        return s;
+    }
 
     /// Pastilla discreta «midiendo» (equipo con una medicion en marcha): devuelve su ancho.
     static int MarcaMidiendo(Lienzo l, int x, int yh, Font fEq, Color fondo)

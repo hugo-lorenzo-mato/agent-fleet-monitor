@@ -252,6 +252,52 @@ public class AvisosPruebas
     }
 
     [Fact]
+    public void TemperaturaCpu_SostenidaYSinDatoNoAvisa()
+    {
+        var h = new HistorialAvisos();
+        var q = ConRecursos("Q");
+        q.Recursos!.Temp = new Temperaturas { Cpu = 92, CpuFuente = "hp" };
+        var e1 = Flota(q);
+        // Un pico de una lectura no avisa (LecturasCarga = 2 por defecto).
+        Assert.DoesNotContain(Evaluar(e1, h: h).Activos, a => a.Clave == "rec|Q|tempcpu");
+        Assert.DoesNotContain(Evaluar(e1, h: h).Activos, a => a.Clave == "rec|Q|tempcpu");
+        var e2 = Flota(q); e2.Generado = e1.Generado + 60;
+        var a2 = Assert.Single(Evaluar(e2, h: h).Activos, a => a.Clave == "rec|Q|tempcpu");
+        Assert.Equal("CPU a 92 °C", a2.Titulo);
+        Assert.Equal(Severidad.Atencion, a2.Severidad);
+        Assert.Equal("2 lecturas seguidas ≥ 90 °C", a2.Detalle);
+
+        // Critico a partir de 97 °C; al bajar desaparece en la siguiente lectura.
+        q.Recursos.Temp.Cpu = 98;
+        var e3 = Flota(q); e3.Generado = e2.Generado + 60;
+        var a3 = Assert.Single(Evaluar(e3, h: h).Activos, a => a.Clave == "rec|Q|tempcpu");
+        Assert.Equal(Severidad.Critico, a3.Severidad);
+        Assert.Equal("2 lecturas seguidas ≥ 90 °C · la última ≥ 97 °C", a3.Detalle);
+        q.Recursos.Temp.Cpu = 70;
+        var e4 = Flota(q); e4.Generado = e3.Generado + 60;
+        Assert.DoesNotContain(Evaluar(e4, h: h).Activos, a => a.Clave == "rec|Q|tempcpu");
+
+        // Sin dato (fuente no fiable) no hay aviso, nunca un valor inventado.
+        q.Recursos.Temp = new Temperaturas { Cpu = null, Disco = null };
+        var e5 = Flota(q); e5.Generado = e4.Generado + 60;
+        Assert.DoesNotContain(Evaluar(e5, h: h).Activos, a => a.Clave.Contains("|temp"));
+    }
+
+    [Theory]
+    [InlineData(45, null)]
+    [InlineData(60, Severidad.Atencion)]
+    [InlineData(69, Severidad.Atencion)]
+    [InlineData(70, Severidad.Critico)]
+    public void TemperaturaDisco_EnLaPrimeraLectura(double grados, Severidad? esperado)
+    {
+        var q = ConRecursos("Q");
+        q.Recursos!.Temp = new Temperaturas { Disco = grados };
+        var a = Evaluar(Flota(q)).Activos.FirstOrDefault(x => x.Clave == "rec|Q|tempdisco");
+        Assert.Equal(esperado, a?.Severidad);
+        if (a != null) Assert.Equal($"Disco {grados}°C", a.Corto);
+    }
+
+    [Fact]
     public void Desconectados_InfoPorDefecto_AtencionSiSePide()
     {
         var off = new Equipo { Nombre = "Off", Acceso = "ssh", Tailscale = new Tailscale { Online = false }, Sonda = "omitida" };

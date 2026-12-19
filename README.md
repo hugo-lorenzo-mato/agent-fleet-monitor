@@ -75,7 +75,7 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 | **Sessions and subagents** | `×N` open sessions (white if any is working) and `+N` subagents working. Idle subagents are not counted. |
 | **Forgotten sessions** | Claude or Codex sessions that have been waiting with no activity for more than 24 h: "1 olvidada · 2 d" (1 forgotten · 2 d) next to the sessions and an Info alert. |
 | **Quota forecast** | From the app's own reading history it estimates the pace of each account's weekly window. If at that pace it runs out before the reset, the card says so next to the reset: "a este ritmo, se agota jue 18:00" (at this pace, runs out Thu 18:00). |
-| **Resources** | CPU, RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. The card draws a CPU and RAM sparkline for the last 2 h. |
+| **Resources** | CPU, RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. CPU and disk temperature only where the source is reliable (see [Temperatures](#temperatures)). Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, CPU ≥ 90 °C over two consecutive reads, disk ≥ 60 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. The card draws a CPU and RAM sparkline for the last 2 h. |
 | **Tailscale (optional)** | Online or not, direct or relayed connection, exit node and last seen. |
 | **Machine measuring (optional)** | A `pgrep -f` pattern per machine: while a process matches it, "midiendo" (measuring) shows on the strip and the card. |
 | **Mission to-dos (optional)** | Reads a Markdown file with `## N. Title` sections and shows the unanswered ones as Info, with their count on the card. |
@@ -182,7 +182,7 @@ flowchart LR
 |---|---|---|---|
 | `app/` → `PanelEquipos.exe` | C# (.NET 8, WinForms) | Windows on the main machine | The icon, strip and card are Windows windows. |
 | `recolector.sh` | Bash | Ubuntu on the main machine | The SSH keys and aliases live there. It runs every probe in parallel and merges quotas per account. |
-| `recursos.ps1` | PowerShell | Windows on each machine | CPU, RAM, GPU, disk, I/O, network and exit node are read from Windows. |
+| `recursos.ps1` | PowerShell | Windows on each machine | CPU, RAM, GPU, disk, I/O, network, temperatures and exit node are read from Windows. |
 | `colgados.ps1` | PowerShell | Windows on each machine | Shared filter for hung PowerShell processes: the probe uses it to count them and `accion.sh` to close them, so both see the same processes. |
 | `accion.sh` | Bash | Ubuntu on the main machine | Actions requested from the card (currently `accion.sh cerrar-colgados <machine> <maximum> <access>`). Same route as the probe: SSH or, on the local machine, Windows PowerShell. |
 | `cuota.sh` | Bash | Ubuntu on each machine | Claude Code and Codex keep accounts, quotas and sessions in `~/.claude` and `~/.codex`. |
@@ -253,6 +253,7 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 | `distro` | Optional. WSL distribution on that machine where `cuota.sh` runs (default `Ubuntu`). If it is not running, the probe uses the first running distribution whose name starts the same (for example `Ubuntu-Recovered`). |
 | `midiendo` | Optional. A `pgrep -f` pattern looked up in that machine's Ubuntu. While it matches a process, the strip and the card show "midiendo" (measuring) on that machine. No pattern, nothing shown. |
 | `pendientes` | Optional. Path (`~/` allowed) of a Markdown file in that machine's Ubuntu holding a mission's to-dos. `{"archivo": "<path>"}` also works. |
+| `temp_zona` | Optional. Windows ACPI thermal zone (for example `THRM`) that has been checked by hand as that machine's CPU temperature. Used only when there is no vendor sensor. See [Temperatures](#temperatures). |
 
 Example with the two new optional fields:
 
@@ -276,6 +277,19 @@ Example with the two new optional fields:
 
 Preferences are changed in **Preferencias…** (tray menu) and saved atomically to `%LOCALAPPDATA%\PanelEquipos\ajustes.json` (schema v2; a v1 file is migrated automatically and a damaged one is moved aside as `ajustes.json.corrupto`). Silenced alerts are kept there too. The quota history for the forecast is a separate file, `historial-cuotas.json` in the same folder (bounded: at most one reading every 5 min and 400 per account).
 
+### Temperatures
+
+The CPU cell shows the processor temperature ("63°") and the Disk cell the temperature of the `C:` disk ("41° · 376 GB libres"). They appear only when the source is reliable; otherwise the cell carries no temperature (never a made-up value). It is the **chip** temperature, not the case: an idle laptop CPU at 60–75 °C is normal even when the machine feels cool.
+
+| Source | Where | Notes |
+|---|---|---|
+| HP BIOS "CPU Temperature" sensor (`root/HP/InstrumentedBIOS`) | HP laptops | No administrator needed. |
+| ASUS `ATKACPI` interface (the one Armoury Crate uses; read-only DSTS query) | ASUS laptops | About 90 ms per read. |
+| ACPI thermal zone named in `temp_zona` | Any machine, marked by hand | Many boards expose zones with fixed values (27.9 or 29.9 °C) that measure nothing, so they are never used unmarked. To check a zone, load the CPU for a few seconds and see whether it rises and falls with it. |
+| SMART of the physical `C:` disk | Machines with an elevated probe (administrator over SSH) | Intel RAID volumes report 0 and are not shown. |
+
+Desktops without a sensor reachable from Windows show no CPU temperature: it would need a third-party driver, which the panel does not install. The CPU alert needs two consecutive reads because the processor heats and cools within seconds; the cell is coloured only while that alert is active.
+
 **Default alert rules** (all configurable):
 
 | Cause | Attention | Critical |
@@ -285,6 +299,8 @@ Preferences are changed in **Preferencias…** (tray menu) and saved atomically 
 | RAM / VRAM | ≥ 85 % | ≥ 95 % |
 | CPU, GPU, disk I/O | ≥ 85 % over 2 consecutive reads | — |
 | GPU temperature | ≥ 80 °C | ≥ 87 °C |
+| CPU temperature | ≥ 90 °C over 2 consecutive reads | ≥ 97 °C |
+| Disk temperature | ≥ 60 °C | ≥ 70 °C |
 | Disk | < 20 % free | < 10 % free or < 15 GB |
 | Hung PowerShell (session 0, > 10 min, parent gone) | ≥ 20 | ≥ 100 |
 | Machine offline, Ubuntu stopped, stale data | Info (optionally Attention) | — |
@@ -330,6 +346,7 @@ A silenced alert (1 h, 8 h or 24 h) does not count on the taskbar, the strip, th
 | Codex account and quota | The email and plan from `~/.codex/auth.json` (the token is never copied) and `rate_limits` from the latest `rollout-*.jsonl`. |
 | Codex sessions and subagents | `codex` processes; working = their last turn started and has not finished. |
 | Resources | Windows CIM counters (language-independent) and `nvidia-smi`. |
+| Temperatures | CPU: HP BIOS sensor, ASUS ATKACPI interface or the ACPI zone in `temp_zona`. Disk: SMART of the `C:` disk. |
 | Network | `tailscale.exe status --json`, if installed. Without it, a machine counts as online if it answered in this read. |
 | Forgotten sessions | Claude: a live session that is not `busy`; its last activity is the latest of process start, `statusUpdatedAt` and the last write to its transcript. Codex: interactive processes (neither `exec` nor `app-server`), each with the interactive rollouts of its folder created after it started; when in doubt it is not flagged. |
 | Quota forecast | `historial-cuotas.json`: weekly readings per account; least-squares slope over the last 24 h. |
@@ -347,7 +364,7 @@ agent-fleet-monitor/
 ├── equipos.example.json         template for equipos.json (the real one is not versioned)
 ├── recolector.sh                runs the probes and returns one JSON document
 ├── cuota.sh                     Ubuntu probe: accounts, quotas (5 h & 7 d), sessions and subagents
-├── recursos.ps1                 Windows probe: resources, GPU, network and exit node
+├── recursos.ps1                 Windows probe: resources, GPU, temperatures, network and exit node
 ├── colgados.ps1                 shared filter for hung PowerShell processes (probe and accion.sh)
 ├── accion.sh                    actions from the card: close hung PowerShell processes
 ├── consulta.py                  optional terminal summary CLI (`python3 consulta.py`)
@@ -413,6 +430,7 @@ git diff --cached | grep -n -E 'gh[pousr]_|github_pat_|sk-|eyJ[A-Za-z0-9_-]{15,}
 | "Ubuntu apagado" and dimmed quotas | WSL is stopped on that machine. The monitor never starts it remotely; the last known data is shown. |
 | The Claude quota goes stale | That machine has not used Claude for over 1 h, or it lacks the status line. |
 | The GPU is slow or missing | Without `nvidia-smi`, the Windows counters are used and take about 10 s. |
+| A machine shows no CPU or disk temperature | It has no reliable source: see [Temperatures](#temperatures). Disk temperature needs an administrator, so the main machine (unelevated probe) does not show it. |
 | A second copy will not start | By design: only one instance can run. |
 | Your distribution is not called `Ubuntu` | Set it in Preferences › Avisos (main machine) and in the `distro` field of `equipos.json` (other machines). |
 | "midiendo" never shows | The pattern is matched with `pgrep -f` in that machine's Ubuntu, not in its Windows, and only counts with a current reading (Ubuntu running). |

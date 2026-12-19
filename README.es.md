@@ -73,7 +73,7 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 | **Sesiones y subagentes** | `×N` sesiones abiertas (en blanco si alguna trabaja) y `+N` subagentes trabajando. Un subagente en espera no cuenta. |
 | **Sesiones olvidadas** | Sesiones de Claude o Codex que llevan más de 24 h en espera y sin actividad: «1 olvidada · 2 d» junto a las sesiones y un aviso Info. |
 | **Previsión de la cuota** | Con el historial de lecturas de la propia aplicación estima el ritmo de la ventana semanal de cada cuenta. Si a ese ritmo se agota antes del reinicio, la ficha lo dice junto al reinicio: «a este ritmo, se agota jue 18:00». |
-| **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. La ficha dibuja una mini-gráfica de CPU y RAM de las últimas 2 h. |
+| **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Temperatura del procesador y del disco solo donde la fuente es fiable (ver [Temperaturas](#temperaturas)). Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, CPU ≥ 90 °C en dos lecturas seguidas, disco ≥ 60 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. La ficha dibuja una mini-gráfica de CPU y RAM de las últimas 2 h. |
 | **Tailscale (opcional)** | Conectado o no, conexión directa o por relé, nodo de salida y última vez visto. |
 | **Equipo midiendo (opcional)** | Un patrón de `pgrep -f` por equipo: mientras haya un proceso que case, sale «midiendo» en la tira y en la ficha. |
 | **Pendientes de la misión (opcional)** | Lee un Markdown con secciones `## N. Título` y muestra como Info las que siguen sin respuesta, con su recuento en la ficha. |
@@ -180,7 +180,7 @@ flowchart LR
 |---|---|---|---|
 | `app/` → `PanelEquipos.exe` | C# (.NET 8, WinForms) | Windows del equipo principal | El icono, la tira y la ficha son ventanas de Windows. |
 | `recolector.sh` | Bash | Ubuntu del equipo principal | Allí están las claves y los alias SSH. Lanza todas las sondas en paralelo y fusiona las cuotas por cuenta. |
-| `recursos.ps1` | PowerShell | Windows de cada equipo | CPU, RAM, GPU, disco, E/S, red y nodo de salida se leen desde Windows. |
+| `recursos.ps1` | PowerShell | Windows de cada equipo | CPU, RAM, GPU, disco, E/S, red, temperaturas y nodo de salida se leen desde Windows. |
 | `colgados.ps1` | PowerShell | Windows de cada equipo | Filtro común de PowerShell colgados: la sonda lo usa para contarlos y `accion.sh` para cerrarlos, así los dos ven los mismos procesos. |
 | `accion.sh` | Bash | Ubuntu del equipo principal | Acciones que se piden desde la ficha (hoy, `accion.sh cerrar-colgados <equipo> <máximo> <acceso>`). Usa la misma vía que la sonda: SSH o, en el equipo local, el PowerShell de Windows. |
 | `cuota.sh` | Bash | Ubuntu de cada equipo | Claude Code y Codex guardan cuentas, cuotas y sesiones en `~/.claude` y `~/.codex`. |
@@ -251,6 +251,7 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 | `distro` | Opcional. Distribución de WSL de ese equipo donde corre `cuota.sh` (por defecto `Ubuntu`). Si no está en marcha, la sonda usa la primera en marcha cuyo nombre empiece igual (por ejemplo `Ubuntu-Recuperado`). |
 | `midiendo` | Opcional. Patrón de `pgrep -f` que se busca en el Ubuntu de ese equipo. Mientras case con algún proceso, la tira y la ficha muestran «midiendo» en ese equipo. Sin patrón no se muestra nada. |
 | `pendientes` | Opcional. Ruta (admite `~/`) de un Markdown en el Ubuntu de ese equipo con los pendientes de una misión. También vale `{"archivo": "<ruta>"}`. |
+| `temp_zona` | Opcional. Zona térmica ACPI de Windows (por ejemplo `THRM`) que se ha comprobado a mano como temperatura del procesador de ese equipo. Solo se usa si no hay sensor del fabricante. Ver [Temperaturas](#temperaturas). |
 
 Ejemplo con los dos campos opcionales nuevos:
 
@@ -274,6 +275,19 @@ Ejemplo con los dos campos opcionales nuevos:
 
 Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se guardan de forma atómica en `%LOCALAPPDATA%\PanelEquipos\ajustes.json` (esquema v2; un fichero v1 se migra solo y uno dañado se aparta como `ajustes.json.corrupto`). Ahí se guardan también los avisos silenciados. El historial de cuotas para la previsión va aparte, en `historial-cuotas.json` de la misma carpeta (acotado: una lectura cada 5 min y 400 por cuenta como mucho).
 
+### Temperaturas
+
+La casilla CPU muestra la temperatura del procesador («63°») y la casilla Disco la del disco de `C:` («41° · 376 GB libres»). Solo se muestran si la fuente es fiable; si no, la casilla no lleva temperatura (nunca un valor inventado). Es la del **chip**, no la de la carcasa: un procesador de portátil en reposo a 60–75 °C es normal aunque el equipo esté frío al tacto.
+
+| Fuente | Dónde | Notas |
+|---|---|---|
+| Sensor «CPU Temperature» de la BIOS de HP (`root/HP/InstrumentedBIOS`) | Portátiles HP | No pide administrador. |
+| Interfaz `ATKACPI` de ASUS (la de Armoury Crate; consulta DSTS de solo lectura) | Portátiles ASUS | ~90 ms por lectura. |
+| Zona térmica ACPI indicada en `temp_zona` | Cualquier equipo, marcándolo a mano | Muchas placas exponen zonas con valores fijos (27,9 o 29,9 °C) que no miden nada: por eso no se usan sin marca. Para comprobar una zona, cárgale la CPU unos segundos y mira si sube y baja con ella. |
+| SMART del disco físico de `C:` | Equipos con sonda elevada (SSH de un administrador) | Los volúmenes RAID de Intel devuelven 0 y no se muestran. |
+
+Los sobremesa sin sensor accesible desde Windows no muestran la del procesador: haría falta un controlador de terceros, que el panel no instala. El aviso de CPU exige dos lecturas seguidas porque el procesador sube y baja en segundos; la casilla solo se colorea con el aviso activo.
+
 **Reglas de avisos por defecto** (todas configurables):
 
 | Causa | Atención | Crítico |
@@ -283,6 +297,8 @@ Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se gu
 | RAM / VRAM | ≥ 85 % | ≥ 95 % |
 | CPU, GPU, E/S de disco | ≥ 85 % en 2 lecturas seguidas | — |
 | Temperatura de GPU | ≥ 80 °C | ≥ 87 °C |
+| Temperatura de CPU | ≥ 90 °C en 2 lecturas seguidas | ≥ 97 °C |
+| Temperatura del disco | ≥ 60 °C | ≥ 70 °C |
 | Disco | < 20 % libre | < 10 % libre o < 15 GB |
 | PowerShell colgados (sesión 0, > 10 min, sin padre) | ≥ 20 | ≥ 100 |
 | Equipo desconectado, Ubuntu apagado, datos viejos | Info (opcionalmente Atención) | — |
@@ -328,6 +344,7 @@ Un aviso silenciado (1 h, 8 h o 24 h) no cuenta en la barra, la tira, la insigni
 | Cuenta y cuota de Codex | El correo y el plan de `~/.codex/auth.json` (sin copiar el token) y `rate_limits` del último `rollout-*.jsonl`. |
 | Sesiones y subagentes de Codex | Procesos `codex`; trabajando = su último turno empezó y no ha terminado. |
 | Recursos | Contadores CIM de Windows (independientes del idioma) y `nvidia-smi`. |
+| Temperaturas | CPU: sensor de la BIOS de HP, interfaz ATKACPI de ASUS o la zona ACPI de `temp_zona`. Disco: SMART del disco de `C:`. |
 | Red | `tailscale.exe status --json`, si está instalado. Sin él, un equipo cuenta como conectado si ha respondido en esta lectura. |
 | Sesiones olvidadas | Claude: sesión viva que no está `busy`; su última actividad es lo más reciente entre el arranque del proceso, `statusUpdatedAt` y la última escritura de su transcripción. Codex: procesos interactivos (ni `exec` ni `app-server`), cada uno con los rollouts interactivos de su carpeta creados después de arrancar; ante la duda no se marca. |
 | Previsión de la cuota | `historial-cuotas.json`: lecturas de la semanal de cada cuenta; pendiente por mínimos cuadrados de las últimas 24 h. |
@@ -345,7 +362,7 @@ agent-fleet-monitor/
 ├── equipos.example.json         plantilla de equipos.json (el real no se versiona)
 ├── recolector.sh                orquesta las sondas y devuelve un único JSON
 ├── cuota.sh                     sonda de Ubuntu: cuentas, cuotas (5 h y 7 d), sesiones y subagentes
-├── recursos.ps1                 sonda de Windows: recursos, GPU, red y nodo de salida
+├── recursos.ps1                 sonda de Windows: recursos, GPU, temperaturas, red y nodo de salida
 ├── colgados.ps1                 filtro común de PowerShell colgados (sonda y accion.sh)
 ├── accion.sh                    acciones desde la ficha: cerrar PowerShell colgados
 ├── consulta.py                  resumen opcional en terminal (`python3 consulta.py`)
@@ -411,6 +428,7 @@ git diff --cached | grep -n -E 'gh[pousr]_|github_pat_|sk-|eyJ[A-Za-z0-9_-]{15,}
 | «Ubuntu apagado» y cuotas atenuadas | El WSL de ese equipo está parado. El panel nunca lo arranca a distancia; se muestran los últimos datos. |
 | La cuota de Claude se queda vieja | Ese equipo no ha usado Claude desde hace más de 1 h, o no tiene instalada la status line. |
 | La GPU tarda o no aparece | Sin `nvidia-smi` se usan los contadores de Windows, que tardan ~10 s. |
+| Un equipo no muestra la temperatura de CPU o de disco | No tiene una fuente fiable: ver [Temperaturas](#temperaturas). La del disco pide administrador, así que en el equipo principal (sonda sin elevar) no sale. |
 | No arranca una segunda copia | Es intencionado: solo puede haber una instancia. |
 | La distro no se llama `Ubuntu` | Cámbiala en Preferencias › Avisos (equipo principal) y en el campo `distro` de `equipos.json` (otros equipos). |
 | «midiendo» no aparece | El patrón se busca con `pgrep -f` en el Ubuntu de ese equipo, no en su Windows, y solo cuenta con una lectura actual (Ubuntu en marcha). |

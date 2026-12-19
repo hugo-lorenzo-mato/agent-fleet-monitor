@@ -147,6 +147,7 @@ class Recolector(unittest.TestCase):
             entrada=$(cat)
             case "$orden" in
               powershell*) printf '%s\\n' "$entrada" | head -1 >"$dir/$host.ps-cabecera"
+                           printf '%s\\n' "$entrada" | sed -n 2p >"$dir/$host.ps-zona"
                            [ -f "$dir/$host.res" ] && cat "$dir/$host.res" || exit 255 ;;
               wsl.exe*)    [ -f "$dir/$host.ubu" ] && cat "$dir/$host.ubu" || exit 255 ;;
             esac
@@ -277,6 +278,18 @@ class Recolector(unittest.TestCase):
         self.assertIn("wsl.exe -d Ubuntu-24.04 ", self.ssh_log())
         cabecera = (self.falso / "sobremesa.ps-cabecera").read_text().strip()
         self.assertEqual(cabecera, "$Distro = 'Ubuntu-24.04'")
+
+    def test_zona_termica_configurable_y_saneada(self):
+        self.poner("sobremesa", RECURSOS, ubuntu())
+        self.poner("portatil", RECURSOS, ubuntu())
+        self.ejecutar([
+            {"nombre": "Sobremesa", "tailscale": "", "ssh": "sobremesa", "temp_zona": "THRM'; rm -rf /"},
+            {"nombre": "Portatil", "tailscale": "", "ssh": "portatil", "pendientes": "~/P.md"},
+        ])
+        self.assertEqual((self.falso / "sobremesa.ps-zona").read_text().strip(), "$ZonaTemp = 'THRMrmrf'")
+        # Sin temp_zona la variable va vacia y el campo nuevo no desplaza a los pendientes.
+        self.assertEqual((self.falso / "portatil.ps-zona").read_text().strip(), "$ZonaTemp = ''")
+        self.assertEqual((self.falso / "portatil.ps-cabecera").read_text().strip(), "$Distro = 'Ubuntu'")
 
     def test_cuota_se_lee_en_la_distro_activa_que_informa_la_sonda(self):
         self.poner("sobremesa", dict(RECURSOS, distro_activa="Ubuntu-Recuperado"), ubuntu())

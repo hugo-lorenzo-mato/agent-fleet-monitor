@@ -37,6 +37,25 @@ public class ModeloPruebas
     }
 
     [Fact]
+    public void Deserializacion_Temperaturas()
+    {
+        var e = Estado.Leer("""
+            {"generado": 1, "equipos": [
+              {"nombre": "A", "recursos": {"temp": {"cpu": "63", "cpu_fuente": "hp", "disco": null}}},
+              {"nombre": "B", "recursos": {"temp": "sin dato"}},
+              {"nombre": "C", "recursos": {"temp": {}}},
+              {"nombre": "D", "recursos": {"cpu": 5}}
+            ]}
+            """)!;
+        Assert.Equal(63, e.Equipos[0].Recursos!.Temp!.Cpu);
+        Assert.Equal("hp", e.Equipos[0].Recursos!.Temp!.CpuFuente);
+        Assert.Null(e.Equipos[0].Recursos!.Temp!.Disco);
+        Assert.Null(e.Equipos[1].Recursos!.Temp);          // otra forma: se ignora sin romper el estado
+        Assert.Null(e.Equipos[2].Recursos!.Temp!.Cpu);
+        Assert.Null(e.Equipos[3].Recursos!.Temp);          // sondas anteriores: sin campo
+    }
+
+    [Fact]
     public void Deserializacion_EquiposNulos()
     {
         var e = Estado.Leer("""{"generado": 5, "equipos": null}""")!;
@@ -139,6 +158,17 @@ public class AjustesPruebas : IDisposable
         Assert.Equal(85, a.Umbrales.RamAtencion);
         Assert.Equal(85, a.Umbrales.RamCritico);
         Assert.Equal("Ubuntu", a.Distro);
+
+        var u = new Umbrales { TempCpuAtencion = double.NaN, TempCpuCritico = 20, TempDiscoAtencion = 75, TempDiscoCritico = 65 }.Normalizar();
+        Assert.Equal(90, u.TempCpuAtencion);
+        Assert.Equal(97, u.TempCpuCritico);
+        Assert.Equal(75, u.TempDiscoAtencion);
+        Assert.Equal(75, u.TempDiscoCritico);             // critico nunca por debajo de atencion
+        // Fuera de lo que acepta la sonda: el aviso nunca saltaria, vuelve al valor por defecto.
+        var v = new Umbrales { TempCpuAtencion = 125, TempCpuCritico = 129, TempDiscoAtencion = 100 }.Normalizar();
+        Assert.Equal(90, v.TempCpuAtencion);
+        Assert.Equal(97, v.TempCpuCritico);
+        Assert.Equal(60, v.TempDiscoAtencion);
     }
 
     [Fact]

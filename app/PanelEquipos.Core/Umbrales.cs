@@ -32,6 +32,13 @@ public sealed class Umbrales
     public double TempGpuAtencion { get; set; } = 80;
     public double TempGpuCritico { get; set; } = 87;
 
+    // --- Temperatura de procesador y disco ------------------------------------
+    /// El procesador sube y baja en segundos: su aviso pide LecturasCarga seguidas.
+    public double TempCpuAtencion { get; set; } = 90;
+    public double TempCpuCritico { get; set; } = 97;
+    public double TempDiscoAtencion { get; set; } = 60;
+    public double TempDiscoCritico { get; set; } = 70;
+
     // --- Disco (por espacio LIBRE) ------------------------------------------
     /// <summary>powershell.exe colgados a partir de los que se avisa (atención y crítico).</summary>
     public int ColgadosAtencion { get; set; } = 20;
@@ -66,6 +73,12 @@ public sealed class Umbrales
         LecturasCarga = Math.Clamp(LecturasCarga, 1, 10);
         TempGpuAtencion = double.IsFinite(TempGpuAtencion) && TempGpuAtencion is > 30 and < 130 ? TempGpuAtencion : 80;
         TempGpuCritico = Math.Max(TempGpuAtencion, double.IsFinite(TempGpuCritico) && TempGpuCritico is > 30 and < 130 ? TempGpuCritico : 87);
+        // Dentro de lo que acepta la sonda (CPU < 125 °C, disco < 100 °C): un umbral fuera nunca avisaria.
+        static double T(double v, double def, double max) => double.IsFinite(v) && v > 30 && v < max ? v : def;
+        TempCpuAtencion = T(TempCpuAtencion, 90, 125);
+        TempCpuCritico = Math.Max(TempCpuAtencion, T(TempCpuCritico, 97, 125));
+        TempDiscoAtencion = T(TempDiscoAtencion, 60, 100);
+        TempDiscoCritico = Math.Max(TempDiscoAtencion, T(TempDiscoCritico, 70, 100));
         DiscoLibreCriticoPct = P(DiscoLibreCriticoPct, 10);
         DiscoLibreAtencionPct = Math.Max(DiscoLibreCriticoPct, P(DiscoLibreAtencionPct, 20));
         DiscoLibreCriticoGb = double.IsFinite(DiscoLibreCriticoGb) && DiscoLibreCriticoGb >= 0 ? DiscoLibreCriticoGb : 15;

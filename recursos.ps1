@@ -1,9 +1,10 @@
 # Panel de equipos - sonda de Windows. Se ejecuta en cada equipo con
 # powershell -EncodedCommand y escribe UN objeto JSON en stdout:
-# CPU, RAM, GPU, disco C: (espacio y actividad), red, tiempo encendido, nodo
-# de salida de Tailscale y si la distro de WSL esta en marcha. Solo lectura; no arranca WSL.
+# CPU, RAM, GPU, disco C: (espacio y actividad), red, temperaturas, tiempo encendido,
+# nodo de salida de Tailscale y si la distro de WSL esta en marcha. Solo lectura; no arranca WSL.
 # Una metrica que no se puede leer sale como null (nunca como 0 falso).
-# El recolector antepone «$Distro = '<nombre>'» y colgados.ps1; por defecto, Ubuntu.
+# El recolector antepone «$Distro = '<nombre>'», «$ZonaTemp = '<zona>'» (vacia si el equipo
+# no la tiene en equipos.json) y colgados.ps1; por defecto, Ubuntu y sin zona.
 $ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'SilentlyContinue'
 if (-not $Distro) { $Distro = 'Ubuntu' }
@@ -52,6 +53,72 @@ if (-not $gpu) {
   }
 }
 
+# Temperaturas: solo fuentes comprobadas. Lo que no sea fiable sale como null.
+# - Procesador, por orden: sensor «CPU Temperature» de la BIOS de HP; interfaz ATKACPI de ASUS
+#   (la que usa Armoury Crate; DSTS es una consulta de solo lectura); o la zona termica ACPI que
+#   equipos.json marca como comprobada para ese equipo (temp_zona). Muchas placas exponen zonas
+#   ACPI con valores fijos (27,9 o 29,9 °C) que no miden nada: sin marca no se usan.
+# - Disco: temperatura SMART del disco fisico que contiene C: (pide administrador; 0 = sin dato,
+#   como los volumenes RAID de Intel).
+$cpuT = $null; $cpuF = $null
+$fab = [string](Get-CimInstance Win32_ComputerSystem).Manufacturer
+if ($fab -match '^(HP|Hewlett)') {
+  $hs = Get-CimInstance -Namespace root/HP/InstrumentedBIOS HP_BIOSNumericSensor -Filter "Name='CPU Temperature'" -OperationTimeoutSec 5 | Select-Object -First 1
+  if ($hs -and $hs.BaseUnits -eq 2 -and $null -ne $hs.CurrentReading) {
+    # UnitModifier es un exponente decimal (0 en los equipos vistos).
+    $th = [math]::Round([double]$hs.CurrentReading * [math]::Pow(10, [int]$hs.UnitModifier))
+    if ($th -gt 0 -and $th -lt 125) { $cpuT = [int]$th; $cpuF = 'hp' }
+  }
+} elseif ($fab -match 'ASUS') {
+  try {
+    if (-not ('PanelAtkAcpi' -as [type])) {
+      Add-Type -ErrorAction Stop -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class PanelAtkAcpi {
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern SafeFileHandle CreateFile(string n, uint a, uint s, IntPtr sa, uint c, uint f, IntPtr t);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool DeviceIoControl(SafeFileHandle h, uint code, byte[] i, uint il, byte[] o, uint ol, out uint r, IntPtr ov);
+  // Consulta DSTS de un dispositivo ASUS: devuelve el valor sin el bit de presencia, o null.
+  public static int? Leer(uint dispositivo) {
+    using (var h = CreateFile(@"\\.\ATKACPI", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+      if (h.IsInvalid) return null;
+      byte[] e = new byte[16], s = new byte[16]; uint r;
+      BitConverter.GetBytes(0x53545344u).CopyTo(e, 0); BitConverter.GetBytes(8).CopyTo(e, 4); BitConverter.GetBytes(dispositivo).CopyTo(e, 8);
+      if (!DeviceIoControl(h, 0x0022240C, e, (uint)e.Length, s, (uint)s.Length, out r, IntPtr.Zero) || r < 4) return null;
+      return BitConverter.ToInt32(s, 0) - 0x10000;
+    }
+  }
+}
+'@
+    }
+    $v = [PanelAtkAcpi]::Leer(0x00120094)
+    if ($null -ne $v -and $v -gt 0 -and $v -lt 125) { $cpuT = [int]$v; $cpuF = 'asus' }
+  } catch {}
+}
+if ($null -eq $cpuT -and $ZonaTemp) {
+  $zt = Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation -OperationTimeoutSec 5 |
+    Where-Object { $_.Name -eq "\_TZ.$ZonaTemp" -or $_.Name -eq $ZonaTemp } | Select-Object -First 1
+  if ($zt -and $zt.HighPrecisionTemperature -gt 2732) {
+    $tz = [math]::Round($zt.HighPrecisionTemperature / 10 - 273.15)
+    if ($tz -gt 0 -and $tz -lt 125) { $cpuT = [int]$tz; $cpuF = 'zona' }
+  }
+}
+# Por CIM directo: el modulo Storage (Get-PhysicalDisk) tarda hasta 4 s en cargarse en cada sonda.
+# Particion C: -> su MSFT_Disk -> contador asociado, que resuelve Windows (sin cruzar numeros de
+# disco con DeviceId de discos fisicos, que no coinciden en pools o discos virtuales).
+$discoT = $null
+$nsSt = 'root/Microsoft/Windows/Storage'
+$pa = Get-CimInstance -Namespace $nsSt MSFT_Partition -Filter "DriveLetter='C'" -OperationTimeoutSec 5 | Select-Object -First 1
+if ($pa -and $null -ne $pa.DiskNumber) {
+  $dk = @(Get-CimInstance -Namespace $nsSt MSFT_Disk -Filter "Number=$([int]$pa.DiskNumber)" -OperationTimeoutSec 5)
+  if ($dk.Count -eq 1) {
+    $rc = @(Get-CimAssociatedInstance -InputObject $dk[0] -ResultClassName MSFT_StorageReliabilityCounter -OperationTimeoutSec 5)
+    if ($rc.Count -eq 1 -and $rc[0].Temperature -gt 0 -and $rc[0].Temperature -lt 100) { $discoT = [int]$rc[0].Temperature }
+  }
+}
+$temp = [pscustomobject]@{ cpu = $cpuT; cpu_fuente = $cpuF; disco = $discoT }
+
 $exit = $null
 $ts = (Get-Command tailscale -ErrorAction SilentlyContinue).Source
 if (-not $ts) { $ts = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe' }
@@ -98,6 +165,7 @@ try {
   red_tx     = $tx
   red_bw     = $bw
   gpu        = $gpu
+  temp       = $temp
   salida     = $exit
   distro     = $Distro
   distro_activa = $activa

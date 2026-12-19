@@ -206,6 +206,10 @@ internal sealed class PreferenciasForm : Form
         Numero(t, "Lecturas seguidas (carga)", 1, 10, 0, 1, () => U().LecturasCarga, v => U().LecturasCarga = (int)v);
         Numero(t, "Temperatura GPU: Atención (°C)", 31, 129, 0, 1, () => U().TempGpuAtencion, v => U().TempGpuAtencion = v);
         Numero(t, "Temperatura GPU: Crítico (°C)", 31, 129, 0, 1, () => U().TempGpuCritico, v => U().TempGpuCritico = v);
+        Numero(t, "Temperatura CPU: Atención (°C)", 31, 124, 0, 1, () => U().TempCpuAtencion, v => U().TempCpuAtencion = v);
+        Numero(t, "Temperatura CPU: Crítico (°C)", 31, 124, 0, 1, () => U().TempCpuCritico, v => U().TempCpuCritico = v);
+        Numero(t, "Temperatura disco: Atención (°C)", 31, 99, 0, 1, () => U().TempDiscoAtencion, v => U().TempDiscoAtencion = v);
+        Numero(t, "Temperatura disco: Crítico (°C)", 31, 99, 0, 1, () => U().TempDiscoCritico, v => U().TempDiscoCritico = v);
         Numero(t, "Disco libre: Crítico (%)", 1, 100, 0, 1, () => U().DiscoLibreCriticoPct, v => U().DiscoLibreCriticoPct = v);
         Numero(t, "Disco libre: Crítico (GB)", 0, 10000, 0, 5, () => U().DiscoLibreCriticoGb, v => U().DiscoLibreCriticoGb = v);
         Numero(t, "Disco libre: Atención (%)", 1, 100, 0, 1, () => U().DiscoLibreAtencionPct, v => U().DiscoLibreAtencionPct = v);

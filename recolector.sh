@@ -5,7 +5,7 @@
 #   - Tailscale (vista de este equipo), si esta instalado: conectado, IP,
 #     conexion directa / rele. Es OPCIONAL: sin Tailscale se intenta el SSH de
 #     cada equipo igualmente (uso por LAN).
-#   - Windows de cada equipo (recursos.ps1): CPU, RAM, GPU, disco, red, nodo de
+#   - Windows de cada equipo (recursos.ps1): CPU, RAM, GPU, disco, red, temperaturas, nodo de
 #     salida, si su distro de WSL esta en marcha.
 #   - Ubuntu de cada equipo (cuota.sh), SOLO si ya esta en marcha (no se
 #     despierta WSL): cuentas, cuotas y sesiones de Claude y Codex.
@@ -77,7 +77,8 @@ leer_tailscale "$TMP/ts.json" 8
 
 # Lista de equipos: un registro por linea con separador \x1f (no colapsa campos
 # vacios, al contrario que IFS=$'\t'). Campos: indice, nombre, tailscale, ssh, distro,
-# midiendo (patron de pgrep -f) y pendientes (ruta del Markdown en su Ubuntu).
+# midiendo (patron de pgrep -f), pendientes (ruta del Markdown en su Ubuntu) y temp_zona
+# (zona termica ACPI comprobada a mano como temperatura del procesador de ese equipo).
 # equipos.json es una lista de equipos o un objeto {"equipos": [...], "pendientes": {...}};
 # los pendientes de nivel superior dicen en que equipo esta el fichero.
 jq -r '(if type == "array" then {equipos: .} else . end) as $c
@@ -86,7 +87,8 @@ jq -r '(if type == "array" then {equipos: .} else . end) as $c
        | . as $q
        | [.nombre, (.tailscale // ""), (.ssh // "null"), (.distro // "Ubuntu"), (.midiendo // ""),
           ((.pendientes // null) | if type == "object" then (.archivo // "") elif type == "string" then .
-           elif ($pg | type) == "object" and ($pg.equipo // null) == $q.nombre then ($pg.archivo // "") else "" end)]
+           elif ($pg | type) == "object" and ($pg.equipo // null) == $q.nombre then ($pg.archivo // "") else "" end),
+          (.temp_zona // "")]
        | map(tostring | gsub("[\u001f\n\r]"; " ")) | join("\u001f")' "$EQUIPOS" \
   | awk '{ printf "%d%c%s\n", NR, 31, $0 }' >"$TMP/lista"
 
@@ -117,9 +119,10 @@ guardar_o_restaurar() {  # <prefijo tmp> <nombre saneado>
   fi
 }
 
-# Sonda de Windows con la distro como variable previa (recursos.ps1 la lee) y el
-# filtro comun de PowerShell colgados (colgados.ps1, el mismo que usa accion.sh).
-script_ps() { printf "\$Distro = '%s'\n" "$1"; cat "$COLGADOS_PS1" "$RECURSOS_PS1"; }
+# Sonda de Windows con la distro y la zona termica como variables previas (recursos.ps1
+# las lee; las dos llegan ya saneadas) y el filtro comun de PowerShell colgados
+# (colgados.ps1, el mismo que usa accion.sh).
+script_ps() { printf "\$Distro = '%s'\n\$ZonaTemp = '%s'\n" "$1" "${2:-}"; cat "$COLGADOS_PS1" "$RECURSOS_PS1"; }
 
 # cuota.sh remoto (bash -s) con su configuracion como variables previas: viajan por stdin,
 # asi un patron o una ruta con espacios o comillas no pasa por la linea de ordenes de Windows.
@@ -130,16 +133,16 @@ script_cuota() {  # <midiendo> <pendientes>
 }
 
 # 2) Cada equipo en paralelo.
-sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes>
-  local f=$1 h=$2 distro=$3 mide=$4 pend=$5
+sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes> <zona termica>
+  local f=$1 h=$2 distro=$3 mide=$4 pend=$5 zona=$6
   touch "$f.intentado"
   if [ "$h" = "local" ]; then
-    script_ps "$distro" | en_windows timeout "$(restante 25)" "$PS_EXE" -NoProfile -NonInteractive -EncodedCommand "$PS_BOOT" 2>/dev/null \
+    script_ps "$distro" "$zona" | en_windows timeout "$(restante 25)" "$PS_EXE" -NoProfile -NonInteractive -EncodedCommand "$PS_BOOT" 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
     PANEL_MIDIENDO=$mide PANEL_PENDIENTES=$pend \
       timeout "$(restante 25)" bash "$CUOTA_SH" ${consulta:+"$consulta"} 2>/dev/null | grep '^{' | tail -1 >"$f.ubu"
   else
-    script_ps "$distro" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "powershell -NoProfile -NonInteractive -EncodedCommand $PS_BOOT" 2>/dev/null \
+    script_ps "$distro" "$zona" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "powershell -NoProfile -NonInteractive -EncodedCommand $PS_BOOT" 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
     if objeto_valido "$f.res" && [ "$(jq -r '.ubuntu' "$f.res" 2>/dev/null)" = "true" ]; then
       # La sonda dice que distro esta en marcha (puede ser una variante de la configurada).
@@ -152,9 +155,10 @@ sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes>
 }
 
 pids=()
-while IFS=$'\x1f' read -r i nombre tsname ssh distro mide pend; do
+while IFS=$'\x1f' read -r i nombre tsname ssh distro mide pend zona; do
   safe=${nombre//[^A-Za-z0-9_-]/_}
   distro=${distro//[^A-Za-z0-9._-]/}
+  zona=${zona//[^A-Za-z0-9_]/}
   [ -n "$distro" ] || distro=Ubuntu
   f="$TMP/$i"
   : >"$f.res"; : >"$f.ubu"
@@ -167,7 +171,7 @@ while IFS=$'\x1f' read -r i nombre tsname ssh distro mide pend; do
     guardar_o_restaurar "$f" "$safe"
     continue
   fi
-  { sonda "$f" "$ssh" "$distro" "$mide" "$pend"; guardar_o_restaurar "$f" "$safe"; } & pids+=($!)
+  { sonda "$f" "$ssh" "$distro" "$mide" "$pend" "$zona"; guardar_o_restaurar "$f" "$safe"; } & pids+=($!)
 done <"$TMP/lista"
 for p in "${pids[@]}"; do wait "$p"; done
 
@@ -182,7 +186,7 @@ fi
 {
   printf '{"now":%s,"equipos":[' "$NOW"
   first=1
-  while IFS=$'\x1f' read -r i nombre tsname ssh distro _ pend; do
+  while IFS=$'\x1f' read -r i nombre tsname ssh distro _ pend _; do
     f="$TMP/$i"
     # Por fichero y no como argumento: la lectura de Ubuntu puede ser grande (pendientes).
     [ -s "$f.res" ] || echo null >"$f.res"

@@ -90,6 +90,8 @@ public sealed class Recursos
     [JsonPropertyName("red_tx")] public long? RedTx { get; set; }
     [JsonPropertyName("red_bw")] public long? RedBw { get; set; }
     [JsonPropertyName("gpu")] public Gpu? Gpu { get; set; }
+    /// <summary>Temperaturas de procesador y disco (solo de fuentes comprobadas; null si no hay).</summary>
+    [JsonPropertyName("temp"), JsonConverter(typeof(ObjetoTolerante<Temperaturas>))] public Temperaturas? Temp { get; set; }
     [JsonPropertyName("salida")] public string? Salida { get; set; }
     [JsonPropertyName("distro")] public string? Distro { get; set; }
     [JsonPropertyName("ubuntu")] public bool? Ubuntu { get; set; }
@@ -187,6 +189,17 @@ public sealed class Gpu
     /// Sin dato explicito, solo cuenta como dedicada si tiene VRAM o temperatura
     /// (el uso > 0 de una integrada no la convierte en dedicada).
     [JsonIgnore] public bool EsDedicada => Dedicada ?? (VramTot is > 0 || Temp != null);
+}
+
+/// Temperaturas que la sonda considera fiables (ver recursos.ps1): el procesador
+/// por el sensor del fabricante o una zona ACPI comprobada a mano, y el disco de
+/// C: por SMART. Lo que no se puede leer con garantias llega como null.
+public sealed class Temperaturas
+{
+    [JsonPropertyName("cpu")] public double? Cpu { get; set; }
+    /// "hp" (BIOS de HP), "asus" (ATKACPI) o "zona" (zona ACPI marcada en equipos.json).
+    [JsonPropertyName("cpu_fuente")] public string? CpuFuente { get; set; }
+    [JsonPropertyName("disco")] public double? Disco { get; set; }
 }
 
 /// Epochs: algunos origenes dan milisegundos; se normalizan a segundos.

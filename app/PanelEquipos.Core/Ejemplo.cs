@@ -8,11 +8,11 @@ public static class EstadoEjemplo
     public static Estado Crear(long ahora)
     {
         static Ventana V(double pct, long at, long reset) => new() { Pct = pct, At = at, Reset = reset, Fuente = "vivo" };
-        static Recursos R(double cpu, double ramTot, double ramLibre, double discoTot, double discoLibre, Gpu? gpu = null) => new()
+        static Recursos R(double cpu, double ramTot, double ramLibre, double discoTot, double discoLibre, Gpu? gpu = null, Temperaturas? temp = null) => new()
         {
             Cpu = cpu, RamTot = ramTot, RamLibre = ramLibre, DiscoTot = discoTot, DiscoLibre = discoLibre,
             EncendidoS = 3 * 86400 + 5 * 3600, DiscoActivo = 4, DiscoLee = 120_000, DiscoEsc = 64_000,
-            RedRx = 45_000, RedTx = 12_000, Gpu = gpu, Ubuntu = true,
+            RedRx = 45_000, RedTx = 12_000, Gpu = gpu, Temp = temp, Ubuntu = true,
         };
         var compartida = new CuentaCodex
         {
@@ -28,7 +28,7 @@ public static class EstadoEjemplo
                 {
                     Nombre = "Portátil", Acceso = "local", Sonda = "ok", UbuntuActivo = true, Lectura = ahora - 20, LecturaActual = true,
                     Tailscale = new Tailscale { Online = true, Propio = true, Ip = "100.64.0.1" },
-                    Recursos = R(23, 32, 14, 1000, 420),
+                    Recursos = R(23, 32, 14, 1000, 420, temp: new Temperaturas { Cpu = 64, CpuFuente = "hp" }),
                     Sesiones = new Sesiones { Claude = 3, ClaudeActivas = 2, ClaudeAgentes = 1, Codex = 1, CodexActivas = 1, ClaudeOlvidadas = 1, ClaudeOlvidadaS = 2 * 86400 + 3600 },
                     Tmux = new Tmux { Ubuntu = 1 },
                     Claude = new CuentaClaude
@@ -42,7 +42,8 @@ public static class EstadoEjemplo
                 {
                     Nombre = "Sobremesa", Acceso = "ssh", SshAlias = "sobremesa", Sonda = "ok", UbuntuActivo = true, Lectura = ahora - 25, LecturaActual = true,
                     Tailscale = new Tailscale { Online = true, Ip = "100.64.0.2", Direccion = "192.168.1.20:41641" },
-                    Recursos = R(12, 64, 5, 2000, 900, new Gpu { Nombre = "GPU", Pct = 35, VramUsada = 9.5, VramTot = 24, Temp = 61, Dedicada = true }),
+                    Recursos = R(12, 64, 5, 2000, 900, new Gpu { Nombre = "GPU", Pct = 35, VramUsada = 9.5, VramTot = 24, Temp = 61, Dedicada = true },
+                        new Temperaturas { Cpu = 52, CpuFuente = "zona", Disco = 41 }),
                     Sesiones = new Sesiones { Codex = 2, CodexActivas = 0 },
                     Midiendo = true,
                     Codex = new CuentaCodex
