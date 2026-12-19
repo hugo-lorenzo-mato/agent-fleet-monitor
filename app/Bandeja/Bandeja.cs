@@ -167,6 +167,7 @@ internal sealed class Bandeja : ApplicationContext
     {
         var f = _ajustes.Ficha;
         _ficha.ZoomPedido = Ajustes.ZoomFicha(f.Tamano);
+        _ficha.ZoomMinimo = Ajustes.ZoomFichaMinimo(f.Tamano);
         _ficha.ColumnasPedidas = f.Columnas;
         _ficha.SiempreEncima = f.SiempreEncima || !_ficha.Fija;
         _ficha.R.SiempreEncima = f.SiempreEncima;

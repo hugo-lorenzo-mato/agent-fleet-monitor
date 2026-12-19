@@ -150,6 +150,12 @@ public sealed class Ajustes
         Tamano.Pequeno => 0.9, Tamano.Normal => 1.0, Tamano.Grande => 1.25, _ => 1.5,
     };
 
+    /// Hasta donde puede reducirse la ficha para caber en pantalla sin desplazarse: nunca
+    /// hasta el tamaño inferior (si no, «Grande» se veria igual que «Normal»). Mas abajo,
+    /// la ficha conserva su tamaño y se desplaza con la rueda.
+    public static double ZoomFichaMinimo(Tamano t) =>
+        t == Tamano.Pequeno ? 0 : (ZoomFicha(t) + ZoomFicha(t - 1)) / 2;
+
     public static double ZoomTira(Tamano t) => t switch
     {
         Tamano.Pequeno => 0.85, Tamano.Normal => 1.0, Tamano.Grande => 1.25, _ => 1.5,

@@ -56,7 +56,7 @@ internal static class Revision
             foreach (var tam in Enum.GetValues<Tamano>())
                 foreach (var filtro in new[] { "agentes", "todos", "avisos", "red" })
                 {
-                    using var f = new Ficha { ZoomPedido = Ajustes.ZoomFicha(tam), ColumnasPedidas = ajustes.Ficha.Columnas };
+                    using var f = new Ficha { ZoomPedido = Ajustes.ZoomFicha(tam), ZoomMinimo = Ajustes.ZoomFichaMinimo(tam), ColumnasPedidas = ajustes.Ficha.Columnas };
                     f.R.Datos = datos;
                     f.R.Avisos = avisos;
                     f.R.AhoraFijo = reloj.Ahora;

@@ -12,6 +12,8 @@ internal sealed class Ficha : Flotante
 
     /// Tamaño elegido. El que se usa (Zoom) puede ser menor si no cabe.
     public double ZoomPedido { get; set; } = 1.25;
+    /// Zoom por debajo del cual no se reduce para caber en alto (ver Ajustes.ZoomFichaMinimo).
+    public double ZoomMinimo { get; set; }
     /// 0 = automatico; 1..3 = columnas fijas (si caben a lo ancho).
     public int ColumnasPedidas { get; set; }
 
@@ -244,10 +246,14 @@ internal sealed class Ficha : Flotante
         {
             foreach (double factor in new[] { 1.0, 0.9, 0.8 })
             {
+                if (factor < 1 && ZoomPedido * factor < ZoomMinimo - 1e-9) break;
                 Zoom = ZoomPedido * factor;
                 R.Columnas = Math.Min(ColumnasPedidas, ColsMax());
                 if (R.Columnas == ColumnasPedidas) return;
             }
+            // Las columnas pedidas no caben sin bajar del tamaño: tamaño pedido y menos columnas.
+            Zoom = ZoomPedido;
+            R.Columnas = Math.Min(ColumnasPedidas, ColsMax());
             return;
         }
 
@@ -265,6 +271,7 @@ internal sealed class Ficha : Flotante
         }
         foreach (double factor in new[] { 0.9, 0.8 })
         {
+            if (ZoomPedido * factor < ZoomMinimo - 1e-9) break;
             Zoom = ZoomPedido * factor;
             int mc = Math.Min(ColsMax(), Math.Min(3, nEqs));
             for (int cols = mc; cols >= 1; cols--)
@@ -273,6 +280,7 @@ internal sealed class Ficha : Flotante
                 if (AltoTotal() <= area.Height - margen) return;
             }
         }
+        // No cabe sin desplazarse: tamaño pedido (o el menor permitido) y rueda.
         R.Columnas = Math.Min(ColsMax(), Math.Min(3, nEqs));
     }
 

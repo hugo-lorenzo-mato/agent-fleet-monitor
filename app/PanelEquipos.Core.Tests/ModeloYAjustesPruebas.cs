@@ -193,4 +193,15 @@ public class AjustesPruebas : IDisposable
         Assert.Equal(85, a.Umbrales.CuotaAtencion);
         Assert.True(a.Barra.Visible);
     }
+
+    [Fact]
+    public void ZoomFichaMinimo_NoLlegaAlTamanoInferior()
+    {
+        Assert.Equal(0, Ajustes.ZoomFichaMinimo(Tamano.Pequeno));
+        foreach (var t in new[] { Tamano.Normal, Tamano.Grande, Tamano.MuyGrande })
+        {
+            Assert.True(Ajustes.ZoomFichaMinimo(t) > Ajustes.ZoomFicha(t - 1));
+            Assert.True(Ajustes.ZoomFichaMinimo(t) < Ajustes.ZoomFicha(t));
+        }
+    }
 }

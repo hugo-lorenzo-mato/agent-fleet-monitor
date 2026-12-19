@@ -82,7 +82,7 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 | **Avisos** | Una sola fuente de verdad para la barra, la tira, la ficha (pestaña **Avisos** con «N avisos · M equipos», una fila por causa) el icono y los globos. Severidades Info · Atención · Crítico; los umbrales se configuran. Cada aviso se puede silenciar 1 h, 8 h o 24 h: mientras dure no cuenta en ningún sitio y en la pestaña sale atenuado con «silenciado hasta …». |
 | **Preferencias…** | Ventana nativa con pestañas Barra · Tira flotante · Ficha · Contenido · Avisos y vista previa en vivo con los mismos renderizadores de la aplicación. |
 | **Discreto** | No roba el foco, no aparece en Alt+Tab y nunca tapa los menús del sistema. |
-| **Se adapta** | Hasta cuatro tamaños por superficie; columnas Auto/1/2/3, desplazamiento con la rueda o el teclado y ancho máximo de la barra con «+N equipos». |
+| **Se adapta** | Hasta cuatro tamaños por superficie; columnas Auto/1/2/3, desplazamiento con la rueda o el teclado y ancho máximo de la barra con «+N equipos». Si no caben todos, la barra conserva primero los equipos con avisos o sin SSH. La ficha se reduce para caber en pantalla, pero nunca hasta el tamaño inferior: si aun así no cabe, se desplaza. |
 
 ## Capturas
 

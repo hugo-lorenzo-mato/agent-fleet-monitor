@@ -67,35 +67,35 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             ? new[] { DisposicionBarra.UnaFila, DisposicionBarra.DosFilas, DisposicionBarra.Compacta }
             : new[] { c.Disposicion };
 
-        (DisposicionBarra d, int visibles) plan = (orden[^1], items.Count);
+        (DisposicionBarra d, List<int> mostrar) plan = (orden[^1], new List<int>());
         foreach (var d in orden)
         {
             var med = AjustarEscalaDosFilas(l.Medidor(), c, d);
-            int v = CuantosCaben(med, c, Medidas(med, c, p, d), items, max);
+            var v = QueCabe(med, c, Medidas(med, c, p, d), items, max);
             plan = (d, v);
-            if (v == items.Count) break;
+            if (v.Count == items.Count) break;
         }
         var lUso = AjustarEscalaDosFilas(l, c, plan.d);
         var m = Medidas(lUso, c, p, plan.d);
-        int ancho = Pintar(lUso, c, m, items, plan.visibles);
+        int ancho = Pintar(lUso, c, m, items, plan.mostrar);
         return new Size(ancho, m.Alto);
     }
 
-    int CuantosCaben(Lienzo med, ContextoResumen c, M m, List<InfoEquipo> items, int max)
+    /// Equipos que caben, con los que tienen avisos primero (ver PiezasBarra.Elegir).
+    List<int> QueCabe(Lienzo med, ContextoResumen c, M m, List<InfoEquipo> items, int max)
     {
         int x = Chips(med, c, m, m.PadM);
         var anchos = items.Select(it => Capsula(med, c, m, it, 0)).ToList();
-        for (int k = items.Count; k >= 0; k--)
+        int Total(List<int> sel, int ocultos)
         {
-            int total = x + anchos.Take(k).Sum(w => w + m.Gap);
-            if (k < items.Count) total += Mas(med, m, items.Count - k, 0) + m.Gap;
-            total = total - m.Gap + m.PadM;
-            if (total <= max) return k;
+            int total = x + sel.Sum(i => anchos[i] + m.Gap);
+            if (ocultos > 0) total += Mas(med, m, ocultos, 0) + m.Gap;
+            return total - m.Gap + m.PadM;
         }
-        return 0;
+        return PiezasBarra.Elegir(items, Total, max);
     }
 
-    int Pintar(Lienzo l, ContextoResumen c, M m, List<InfoEquipo> items, int visibles)
+    int Pintar(Lienzo l, ContextoResumen c, M m, List<InfoEquipo> items, List<int> mostrar)
     {
         var p = m.P;
         l.FondoTexto = p.Fondo;
@@ -109,10 +109,10 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         }
 
         int x = Chips(l, c, m, m.PadM);
-        for (int i = 0; i < visibles; i++)
+        foreach (int i in mostrar)
             x += Capsula(l, c, m, items[i], x) + m.Gap;
-        if (visibles < items.Count)
-            x += Mas(l, m, items.Count - visibles, x) + m.Gap;
+        if (mostrar.Count < items.Count)
+            x += Mas(l, m, items.Count - mostrar.Count, x) + m.Gap;
         return x - m.Gap + m.PadM;
     }
 

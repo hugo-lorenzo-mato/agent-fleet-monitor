@@ -84,7 +84,7 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 | **Alerts** | A single source of truth for the taskbar, the strip, the card (**Avisos** tab with "N avisos · M equipos", one row per cause), the icon and the notifications. Info · Attention · Critical severities; thresholds are configurable. Any alert can be silenced for 1 h, 8 h or 24 h: meanwhile it counts nowhere and the tab shows it dimmed with "silenciado hasta …" (silenced until …). |
 | **Preferences…** | Native window with Barra · Tira flotante · Ficha · Contenido · Avisos tabs and a live preview drawn by the app's own renderers. |
 | **Unobtrusive** | Never steals focus, stays out of Alt+Tab and never covers the system flyouts. |
-| **Adaptive** | Up to four sizes per surface; Auto/1/2/3 columns, wheel and keyboard scrolling, and a maximum taskbar width with "+N equipos". |
+| **Adaptive** | Up to four sizes per surface; Auto/1/2/3 columns, wheel and keyboard scrolling, and a maximum taskbar width with "+N equipos". When not every machine fits, the taskbar keeps machines with alerts or failing SSH first. The card shrinks to fit the screen, but never down to the next smaller size: if it still does not fit, it scrolls. |
 
 ## Screenshots
 

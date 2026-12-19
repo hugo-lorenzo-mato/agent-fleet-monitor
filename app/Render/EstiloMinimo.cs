@@ -31,6 +31,31 @@ internal static class PiezasBarra
         return w;
     }
 
+    /// Orden en que se conservan los equipos cuando no caben todos: primero los que tienen
+    /// un aviso o el SSH sin respuesta (lo que no debe quedar escondido tras «+N»), despues
+    /// el resto; cada grupo en su orden. Se pintan siempre en el orden original.
+    public static int[] OrdenRecorte(IReadOnlyList<InfoEquipo> items) =>
+        Enumerable.Range(0, items.Count)
+            .OrderBy(i => items[i].Sev >= Severidad.Atencion || items[i].SshFallo ? 0 : 1)
+            .ThenBy(i => i)
+            .ToArray();
+
+    /// Equipos que se muestran cuando no caben todos: se recorren en el orden de recorte
+    /// y entra cada uno que quepa (uno demasiado ancho no deja fuera a los siguientes).
+    /// total(elegidos, ocultos) da el ancho total, con la marca «+N» si ocultos > 0.
+    /// Devuelve los indices en el orden original.
+    public static List<int> Elegir(IReadOnlyList<InfoEquipo> items, Func<List<int>, int, int> total, int max)
+    {
+        var elegidos = new List<int>();
+        foreach (int i in OrdenRecorte(items))
+        {
+            var prueba = new List<int>(elegidos) { i };
+            if (total(prueba, items.Count - prueba.Count) <= max) elegidos = prueba;
+        }
+        elegidos.Sort();
+        return elegidos;
+    }
+
     /// Parte un texto de estado («RAM 88%», «CPU 92°C +1») en piezas: las palabras
     /// en la letra de etiqueta y las cifras en la de valores, como «Claude 46%».
     public static List<(string t, Font f)> Partir(string texto, Font etiqueta, Font valor)
@@ -170,10 +195,9 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         int x0 = l.S(4);
         int xChips = ChipsAncho(med, x0);
         var anchos = eqs.Select((it, i) => AnchoCol(med, it, cols[i])).ToList();
-        int visibles = eqs.Count;
-        int Total(int k) => xChips + pad + wLey + anchos.Take(k).Sum(w => hueco + w) + pad
-                            + (k < eqs.Count ? gap + PiezasBarra.Chip(med, p, $"+{eqs.Count - k}", fNom, p.Tenue, null, 0, capY, capH) : 0) + l.S(4);
-        while (visibles > 0 && Total(visibles) > max) visibles--;
+        int Total(List<int> sel, int ocultos) => xChips + pad + wLey + sel.Sum(i => hueco + anchos[i]) + pad
+                            + (ocultos > 0 ? gap + PiezasBarra.Chip(med, p, $"+{ocultos}", fNom, p.Tenue, null, 0, capY, capH) : 0) + l.S(4);
+        var mostrar = PiezasBarra.Elegir(eqs, Total, max);
 
         int x = ChipsAncho(l, x0);
         if (eqs.Count == 0)
@@ -183,7 +207,7 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
             return new Size(x + pad + l.Ancho(msg, fLbl) + pad, alto);
         }
 
-        int wCaja = pad + wLey + anchos.Take(visibles).Sum(w => hueco + w) + pad;
+        int wCaja = pad + wLey + mostrar.Sum(i => hueco + anchos[i]) + pad;
         if (l.Pinta) l.RedondeadoConBorde(p.CapBg, p.CapBd, new Rectangle(x, capY, wCaja, capH), l.S(7));
         l.FondoTexto = p.CapBg;
         int hBot = Math.Max(fVal.Height, fLbl.Height);
@@ -204,7 +228,7 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
             xl += l.Ancho(t, fLbl);
         }
         xc += wLey;
-        for (int i = 0; i < visibles; i++)
+        foreach (int i in mostrar)
         {
             var it = eqs[i];
             xc += hueco;
@@ -226,8 +250,8 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         }
         x += wCaja;
         l.FondoTexto = p.Fondo;
-        if (visibles < eqs.Count)
-            x += gap + PiezasBarra.Chip(l, p, $"+{eqs.Count - visibles}", fNom, p.Tenue, null, x + gap, capY, capH);
+        if (mostrar.Count < eqs.Count)
+            x += gap + PiezasBarra.Chip(l, p, $"+{eqs.Count - mostrar.Count}", fNom, p.Tenue, null, x + gap, capY, capH);
         return new Size(x + l.S(4), alto);
     }
 
