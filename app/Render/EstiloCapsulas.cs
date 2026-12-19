@@ -187,6 +187,17 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         return w;
     }
 
+    /// Geometria comun de las 2 filas: la misma en todas las cápsulas (con insignia o
+    /// sin ella, con agentes o sin ellos), para que nombres y cifras queden alineados.
+    static (int yMidTop, int yBaseTop, int yBaseBot) Filas(Lienzo l, M m)
+    {
+        int bhBadge = l.Metrica(m.Tag).CapH + l.S(6);
+        int hTop = Math.Max(m.Nom.Height, bhBadge);
+        int hBot = Math.Max(m.Lbl.Height, m.Val.Height);
+        var (yTop, yBot) = CentrarDosFilas(m.CapY, m.CapH, hTop, hBot);
+        return (yTop + hTop / 2, l.BaseEnCentro(m.Nom, yTop + hTop / 2), l.BaseEnCentro(m.Val, yBot + hBot / 2));
+    }
+
     /// Centra verticalmente una pila de 2 filas dentro de la cápsula.
     static (int yTop, int yBot) CentrarDosFilas(int capY, int capH, int hTop, int hBot)
     {
@@ -229,13 +240,13 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             }
             else
             {
-                w = m.PadX + Math.Max(dsep + l.Ancho(nombre, m.Nom), l.Ancho(est, m.Tag)) + m.PadX;
+                w = m.PadX + Math.Max(dsep + l.Ancho(nombre, m.Nom), l.Ancho(est, m.Lbl)) + m.PadX;
                 Marco(l, m, bg, bd, prob ? acento : null, x, w);
                 l.FondoTexto = bg;
-                var (y1, y2) = CentrarDosFilas(capY, capH, m.Nom.Height, m.Tag.Height);
-                l.Punto(dot, x + m.PadX, y1 + (m.Nom.Height - dd) / 2, dd);
-                l.Texto(nombre, m.Nom, it.Online ? p.Txt : p.Tenue, x + m.PadX + dsep, y1);
-                l.Texto(est, m.Tag, estC, x + m.PadX, y2);
+                var (yMidTop, yBaseTop, yBaseBot) = Filas(l, m);
+                l.Punto(dot, x + m.PadX, yMidTop - dd / 2, dd);
+                l.Texto(nombre, m.Nom, it.Online ? p.Txt : p.Tenue, x + m.PadX + dsep, l.YEnBase(m.Nom, yBaseTop));
+                l.Texto(est, m.Lbl, estC, x + m.PadX, l.YEnBase(m.Lbl, yBaseBot));
             }
             l.FondoTexto = p.Fondo;
             return w;
@@ -252,26 +263,30 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             int w;
             if (m.Una)
             {
-                w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + wM + sep + l.Ancho(det, m.Val) + m.PadX;
+                var partes = PiezasBarra.Partir(det, m.Lbl, m.Val);
+                w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + wM + sep + partes.Sum(z => l.Ancho(z.t, z.f)) + m.PadX;
                 Marco(l, m, bg, bd, prob ? acento : null, x, w);
                 l.FondoTexto = bg;
                 int yBase = l.BaseEnCentro(m.Nom, yMid);
                 l.Punto(dot, x + m.PadX, yMid - dd / 2, dd);
                 l.Texto(nombre, m.Nom, prob ? acento : p.Txt, x + m.PadX + dsep, l.YEnBase(m.Nom, yBase));
                 if (mide2 != null) l.Texto(mide2, m.Tag, p.Tenue, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep, l.YEnBase(m.Tag, yBase));
-                l.Texto(det, m.Val, dc, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + wM + sep, l.YEnBase(m.Val, yBase));
+                int xd = x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + wM + sep;
+                foreach (var (t, f) in partes) { l.Texto(t, f, dc, xd, l.YEnBase(f, yBase)); xd += l.Ancho(t, f); }
             }
             else
             {
-                w = m.PadX + Math.Max(dsep + l.Ancho(nombre, m.Nom) + wM, l.Ancho(det, m.Val)) + m.PadX;
+                var partes = PiezasBarra.Partir(det, m.Lbl, m.Val);
+                w = m.PadX + Math.Max(dsep + l.Ancho(nombre, m.Nom) + wM, partes.Sum(z => l.Ancho(z.t, z.f))) + m.PadX;
                 Marco(l, m, bg, bd, prob ? acento : null, x, w);
                 l.FondoTexto = bg;
-                var (y1, y2) = CentrarDosFilas(capY, capH, m.Nom.Height, m.Val.Height);
-                l.Punto(dot, x + m.PadX, y1 + (m.Nom.Height - dd) / 2, dd);
-                l.Texto(nombre, m.Nom, prob ? acento : p.Txt, x + m.PadX + dsep, y1);
+                var (yMidTop, yBaseTop, yBaseBot) = Filas(l, m);
+                l.Punto(dot, x + m.PadX, yMidTop - dd / 2, dd);
+                l.Texto(nombre, m.Nom, prob ? acento : p.Txt, x + m.PadX + dsep, l.YEnBase(m.Nom, yBaseTop));
                 if (mide2 != null)
-                    l.Texto(mide2, m.Tag, p.Tenue, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep, l.YEnBase(m.Tag, l.BaseEnCentro(m.Nom, y1 + m.Nom.Height / 2)));
-                l.Texto(det, m.Val, dc, x + m.PadX, y2);
+                    l.Texto(mide2, m.Tag, p.Tenue, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep, l.YEnBase(m.Tag, yBaseTop));
+                int xd = x + m.PadX;
+                foreach (var (t, f) in partes) { l.Texto(t, f, dc, xd, l.YEnBase(f, yBaseBot)); xd += l.Ancho(t, f); }
             }
             l.FondoTexto = p.Fondo;
             return w;
@@ -344,13 +359,7 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             Marco(l, m, bg, bd, prob ? acento : null, x, w);
             l.FondoTexto = bg;
             int bhBadge = l.Metrica(m.Tag).CapH + l.S(6);
-            int hTop = arriba != null ? Math.Max(m.Nom.Height, bhBadge) : m.Nom.Height;
-            int hBot = Math.Max(m.Lbl.Height, m.Val.Height);
-            var (yTop, yBot) = CentrarDosFilas(capY, capH, hTop, hBot);
-            int yMidTop = yTop + hTop / 2;
-            int yMidBot = yBot + hBot / 2;
-            int yBaseTop = l.BaseEnCentro(m.Nom, yMidTop);
-            int yBaseBot = l.BaseEnCentro(m.Val, yMidBot);
+            var (yMidTop, yBaseTop, yBaseBot) = Filas(l, m);
             l.Punto(dot, x + m.PadX, yMidTop - dd / 2, dd);
             l.Texto(nombre, m.Nom, p.Txt, x + m.PadX + dsep, l.YEnBase(m.Nom, yBaseTop));
             if (mide != null)

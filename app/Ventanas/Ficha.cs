@@ -221,7 +221,17 @@ internal sealed class Ficha : Flotante
     /// automatico se prefieren 2-3 columnas en pantallas anchas antes que una
     /// torre, y solo si ni asi cabe se reduce algo el zoom. Lo que no quepa a
     /// lo alto se ve con la rueda (scroll).
+    /// Siempre con la pestaña «Todos» (la que mas tarjetas tiene): asi el ancho y las
+    /// columnas no cambian al pasar de una pestaña a otra con la ficha fija.
     void Ajustar(Rectangle area)
+    {
+        string filtro = R.Filtro;
+        R.Filtro = "todos";
+        try { AjustarTodos(area); }
+        finally { R.Filtro = filtro; }
+    }
+
+    void AjustarTodos(Rectangle area)
     {
         int margen = (int)Math.Round(24 * DeviceDpi / 96.0);
         int nEqs = Math.Max(1, R.Visibles("todos").Count(q => q.Recursos != null || q.SshFallando || q.TieneAgentes));

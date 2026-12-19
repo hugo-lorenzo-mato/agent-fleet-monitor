@@ -45,6 +45,15 @@ internal static class Program
             return;
         }
 
+        // Revision de diseño con la escala real y los ajustes del usuario (solo local): --revision estado.json carpeta
+        if (args.Length == 3 && args[0] == "--revision")
+        {
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            Application.EnableVisualStyles();
+            Revision.Generar(args[1], args[2]);
+            return;
+        }
+
         // Una sola copia: si ya esta en la bandeja, no se abre otra.
         using var unica = new Mutex(true, "Local\\PanelEquipos.Bandeja", out bool primera);
         if (!primera) return;

@@ -31,6 +31,22 @@ internal static class PiezasBarra
         return w;
     }
 
+    /// Parte un texto de estado («RAM 88%», «CPU 92°C +1») en piezas: las palabras
+    /// en la letra de etiqueta y las cifras en la de valores, como «Claude 46%».
+    public static List<(string t, Font f)> Partir(string texto, Font etiqueta, Font valor)
+    {
+        var r = new List<(string t, Font f)>();
+        var palabras = texto.Split(' ');
+        for (int i = 0; i < palabras.Length; i++)
+        {
+            string w = palabras[i] + (i < palabras.Length - 1 ? " " : "");
+            var f = palabras[i].Any(char.IsDigit) ? valor : etiqueta;
+            if (r.Count > 0 && r[^1].f == f) r[^1] = (r[^1].t + w, f);
+            else r.Add((w, f));
+        }
+        return r;
+    }
+
     /// La cuota que manda en toda la flota para un servicio (frescas primero).
     public static CuotaDom? PeorDeFlota(IEnumerable<CuotaDom?> cuotas)
     {
@@ -223,7 +239,8 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         if (!it.EsAgente)
         {
             string det = it.Problema is string pr ? pr + (it.ProblemasExtra > 0 ? $" +{it.ProblemasExtra}" : "") : it.RecursosTexto ?? "OK";
-            l.Add((det, fLbl, it.Problema != null ? p.Sev(it.Sev) : p.Tenue));
+            Color dc = it.Problema != null ? p.Sev(it.Sev) : p.Tenue;
+            foreach (var (t, f) in PiezasBarra.Partir(det, fLbl, fVal)) l.Add((t, f, dc));
             return l;
         }
         void Add(CuotaDom? d, bool activo)

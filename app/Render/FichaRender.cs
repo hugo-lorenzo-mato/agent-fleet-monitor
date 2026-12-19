@@ -317,16 +317,37 @@ internal sealed class FichaRender
         int cols = Math.Max(1, Columnas);
         var yCol = Enumerable.Repeat(y, cols).ToArray();
         var med = l.Medidor();
-        foreach (var q in eqs)
+        _ranuras = Ranuras(eqs);
+        try
         {
-            int col = Array.IndexOf(yCol, yCol.Min());
-            int cx = col * colW + l.S(16);
-            int alto = Tarjeta(med, q, cx, cx + cw, 0, sm);
-            if (l.Pinta) Tarjeta(l, q, cx, cx + cw, yCol[col], sm);
-            l.Menu(new Rectangle(cx, yCol[col], cw, alto), "equipo", q.Nombre);
-            yCol[col] += alto + l.S(9);
+            foreach (var q in eqs)
+            {
+                int col = Array.IndexOf(yCol, yCol.Min());
+                int cx = col * colW + l.S(16);
+                int alto = Tarjeta(med, q, cx, cx + cw, 0, sm);
+                if (l.Pinta) Tarjeta(l, q, cx, cx + cw, yCol[col], sm);
+                l.Menu(new Rectangle(cx, yCol[col], cw, alto), "equipo", q.Nombre);
+                yCol[col] += alto + l.S(9);
+            }
         }
+        finally { _ranuras = null; }
         return yCol.Max();
+    }
+
+    /// Celdas opcionales (GPU, E/S, red) que tiene alguna de las tarjetas de la vista: las
+    /// demas las muestran vacias («—») para que las columnas de metricas coincidan entre tarjetas.
+    HashSet<string>? _ranuras;
+
+    static HashSet<string> Ranuras(IEnumerable<Equipo> eqs)
+    {
+        var h = new HashSet<string>();
+        foreach (var r in eqs.Select(q => q.Recursos).OfType<Recursos>())
+        {
+            if (r.Gpu is { EsDedicada: true }) h.Add("gpu");
+            if (r.DiscoActivo != null) h.Add("es");
+            if (r.RedRx != null) h.Add("red");
+        }
+        return h;
     }
 
     int Tarjeta(Lienzo l, Equipo q, int x0, int x1, int y0, string? salidaMay) =>
@@ -656,7 +677,8 @@ internal sealed class FichaRender
         var avisosRec = Avisos.DeEquipo(q.Nombre).Where(a => a.Categoria == CategoriaAviso.Recursos).ToList();
         Severidad? sevRec = avisosRec.Count == 0 ? null : avisosRec.Max(a => a.Severidad);
         int w = x1 - x0, pad = l.S(14);
-        Font fEq = l.F("equipo"), fBig = l.F("numgrande"), fNp = l.F("numpeq"), fP = l.F("peq");
+        // Subtitulos de las celdas en la letra de texto: la monoespaciada no cabia («376 G...»).
+        Font fEq = l.F("equipo"), fBig = l.F("numgrande"), fNp = l.F("peq"), fP = l.F("peq");
 
         int hBand = fEq.Height + l.S(18);
         // Franja fina al pie de cada tarjeta para su mini-grafica de 2 h (solo si hay historial).
@@ -692,7 +714,7 @@ internal sealed class FichaRender
 
         string badge = avisosRec.Count == 0 ? "Recursos OK" : string.Join(" · ", avisosRec.Take(3).Select(a => a.Corto));
         Color bFg = Formato.PorSeveridad(sevRec);
-        Font fBp = l.F("numpeqbold");
+        Font fBp = l.F("micro");
         int hBg = fBp.Height + l.S(5);
         xb += l.Pastilla(badge, fBp, bFg, Formato.Atenuar(bFg, Formato.TarjetaCab, avisosRec.Count == 0 ? 0.14 : 0.19),
             xb, yh + (fEq.Height - hBg) / 2, l.S(7), l.S(2), l.S(8));
@@ -723,6 +745,7 @@ internal sealed class FichaRender
             var sev = Max(Max(Avisos_NivelCarga(gp.Pct), PanelEquipos.Avisos.NivelRam(gp.VramPct, u)), PanelEquipos.Avisos.NivelTemp(gp.Temp, u));
             celdas.Add(("GPU", Formato.Pct(gp.Pct), sub, sev));
         }
+        else if (_ranuras?.Contains("gpu") == true) celdas.Add(("GPU", "—", "", null));
         string discoSub = r.DiscoLibre is double dl
             ? (dl >= 1000 ? $"{(dl / 1000.0).ToString("0.#", Formato.Es)} TB libres" : $"{dl:0} GB libres") : "";
         // Delante: si el texto no cabe se corta por el final y la temperatura se sigue viendo.
@@ -730,8 +753,10 @@ internal sealed class FichaRender
         celdas.Add(("DISCO", Formato.Pct(r.DiscoPct), discoSub, Max(PanelEquipos.Avisos.NivelDisco(r, u), SevAviso(avisosRec, "tempdisco"))));
         if (r.DiscoActivo is double da)
             celdas.Add(("E/S", Formato.Pct(da), $"↓{Formato.TasaCorta(r.DiscoLee)} ↑{Formato.TasaCorta(r.DiscoEsc)}", Avisos_NivelCarga(da)));
+        else if (_ranuras?.Contains("es") == true) celdas.Add(("E/S", "—", "", null));
         if (r.RedRx != null)
             celdas.Add(("RED", $"↓{Formato.TasaCorta(r.RedRx)}", $"↑{Formato.TasaCorta(r.RedTx)}", null));
+        else if (_ranuras?.Contains("red") == true) celdas.Add(("RED", "—", "", null));
 
         int gap = l.S(7), n = celdas.Count;
         int cellW = (w - 2 * pad - (n - 1) * gap) / n;
@@ -748,10 +773,11 @@ internal sealed class FichaRender
             int px = cx + l.S(8), py = y + l.S(6);
             int yBaseCelda = l.BaseEnCentro(fBig, py + fBig.Height / 2);
             l.Texto(lbl, fMi, Formato.Tenue, px, l.YEnBase(fMi, yBaseCelda));
-            l.Texto(val, fBig, sev != null ? ac : Formato.Texto, cx + cellW - l.S(8), l.YEnBase(fBig, yBaseCelda), derecha: true);
+            bool vacia = val == "—";
+            l.Texto(val, fBig, sev != null ? ac : vacia ? Formato.Gris : Formato.Texto, cx + cellW - l.S(8), l.YEnBase(fBig, yBaseCelda), derecha: true);
             int ySub = py + fBig.Height + l.S(2);
             if (sub.Length > 0) l.Texto(sub, fNp, Formato.Tenue, px, ySub, cellW - l.S(16), corta: true);
-            if (hGraf > 0 && MetricaDe(lbl) is string met)
+            if (hGraf > 0 && !vacia && MetricaDe(lbl) is string met)
             {
                 // A todo lo ancho de la tarjeta, bajo el texto: igual en todas las metricas.
                 var rg = new Rectangle(px, y + hCeldas - l.S(6) - hGraf, cellW - l.S(16), hGraf);
@@ -929,32 +955,37 @@ internal sealed class FichaRender
         }
 
         // Segunda linea: sesiones a la izquierda + reinicio a la derecha
+        // Altura fija (la de la pastilla «N trabajando») y una sola linea base para todo:
+        // con pastilla o sin ella la fila mide lo mismo y los textos quedan alineados.
         y += fN.Height + l.S(3);
+        int hPill = fMi.Height + 2 * l.S(1);
+        int hLinea = Math.Max(fP.Height, hPill);
+        int yT = l.YEnBase(fP, l.BaseEnCentro(fP, y + hLinea / 2));
         int xs = xe;
         string izqTxt = "";
         if (!Contenido.Sesiones) { }
-        else if (!lecturaViva) l.Texto(izqTxt = "sesiones sin lectura actual", fP, Formato.Gris, xs, y);
+        else if (!lecturaViva) l.Texto(izqTxt = "sesiones sin lectura actual", fP, Formato.Gris, xs, yT);
         else if (sesiones > 0 && activas > 0)
         {
-            xs += l.Pastilla($"{activas} trabajando", fMi, Formato.Texto, Formato.Atenuar(Formato.Texto, Formato.Tarjeta, 0.11), xs, y, l.S(6), l.S(1), l.S(4)) + l.S(6);
+            xs += l.Pastilla($"{activas} trabajando", fMi, Formato.Texto, Formato.Atenuar(Formato.Texto, Formato.Tarjeta, 0.11), xs, y + (hLinea - hPill) / 2, l.S(6), l.S(1), l.S(4)) + l.S(6);
             izqTxt = $"de {PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")}"
                 + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "");
-            l.Texto(izqTxt, fP, Formato.Tenue, xs, y);
+            l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
         else if (sesiones > 0)
         {
             izqTxt = $"{PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")} en espera"
                 + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "");
-            l.Texto(izqTxt, fP, Formato.Tenue, xs, y);
+            l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
-        else l.Texto(izqTxt = "sin sesiones", fP, Formato.Gris, xs, y);
+        else l.Texto(izqTxt = "sin sesiones", fP, Formato.Gris, xs, yT);
         int xFin = xs + l.Ancho(izqTxt, fP);
 
         // Sesiones olvidadas: en espera y sin actividad desde hace mas de 24 h.
         if (Contenido.Sesiones && lecturaViva && olvidadas > 0)
         {
             string m = " · " + PanelEquipos.Texto.Olvidadas(olvidadas, olvidadaS);
-            l.Texto(m, fP, Formato.Atenuar(Formato.Amarillo, Formato.Tarjeta, 0.8), xFin, y);
+            l.Texto(m, fP, Formato.Atenuar(Formato.Amarillo, Formato.Tarjeta, 0.8), xFin, yT);
             xFin += l.Ancho(m, fP);
         }
 
@@ -971,13 +1002,13 @@ internal sealed class FichaRender
         int xr = der;
         if (rein.Length > 0)
         {
-            l.Texto(rein, fP, Formato.Tenue, xr, y, derecha: true);
+            l.Texto(rein, fP, Formato.Tenue, xr, yT, derecha: true);
             xr -= l.Ancho(rein, fP);
-            if (prev.Length > 0) { l.Texto(" · ", fP, Formato.Gris, xr, y, derecha: true); xr -= l.Ancho(" · ", fP); }
+            if (prev.Length > 0) { l.Texto(" · ", fP, Formato.Gris, xr, yT, derecha: true); xr -= l.Ancho(" · ", fP); }
         }
         if (prev.Length > 0)
-            l.Texto(prev, fP, Formato.Atenuar(Formato.Naranja, Formato.Tarjeta, 0.85), xr, y, Math.Max(l.S(40), xr - xFin - l.S(12)), derecha: true, corta: true);
-        return y + fP.Height + l.S(6);
+            l.Texto(prev, fP, Formato.Atenuar(Formato.Naranja, Formato.Tarjeta, 0.85), xr, yT, Math.Max(l.S(40), xr - xFin - l.S(12)), derecha: true, corta: true);
+        return y + hLinea + l.S(6);
     }
 
     string Reinicio(List<CuotaDom> ventanas)

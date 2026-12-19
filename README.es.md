@@ -378,6 +378,7 @@ agent-fleet-monitor/
     ├── Program.cs               instancia única y modos de captura
     ├── Formato.cs               colores, fuentes y textos de la interfaz
     ├── Capturas.cs              genera docs/capturas anonimizadas
+    ├── Revision.cs              --revision: todas las variantes de diseño a la escala real
     ├── PanelEquipos.Core/       net8.0 sin Windows: Modelo, Reloj, Umbrales, Analisis, Avisos, Preferencias
     ├── PanelEquipos.Core.Tests/ pruebas xUnit del núcleo
     ├── Render/                  Lienzo, estilos de barra/tira (Cápsulas, Tabla clásica, Tabla compacta, Mínimo) y FichaRender
@@ -399,6 +400,10 @@ python3 -m unittest discover -s tests -v
 # Revisar el diseño sin tocar la aplicación en marcha
 bash recolector.sh > estado.json
 PanelEquipos.exe --captura estado.json ficha.png resumen.png 1.25 3440 1392   # zoom y pantalla
+
+# Todas las variantes (barra, tira y ficha en cada estilo, disposición, tamaño y pestaña)
+# con la escala real de la pantalla y tus ajustes. Sin anonimizar: solo para uso local.
+PanelEquipos.exe --revision estado.json carpeta
 
 # Regenerar las capturas del README (anonimizadas)
 PanelEquipos.exe --capturas estado.json docs/capturas

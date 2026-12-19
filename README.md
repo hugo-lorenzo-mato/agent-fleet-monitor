@@ -380,6 +380,7 @@ agent-fleet-monitor/
     ├── Program.cs               single instance and capture modes
     ├── Formato.cs               UI colours, fonts and wording
     ├── Capturas.cs              generates the anonymised docs/capturas
+    ├── Revision.cs              --revision: every layout variant at the real screen scale
     ├── PanelEquipos.Core/       Windows-free net8.0: model, clock, thresholds, analysis, alerts, preferences
     ├── PanelEquipos.Core.Tests/ xUnit tests for the core
     ├── Render/                  canvas, taskbar/strip styles (Capsules, Classic table, Compact table, Minimal) and card renderer
@@ -401,6 +402,10 @@ python3 -m unittest discover -s tests -v
 # Review the layout without touching the running app
 bash recolector.sh > estado.json
 PanelEquipos.exe --captura estado.json ficha.png resumen.png 1.25 3440 1392   # zoom and screen size
+
+# Every variant (taskbar strip, floating strip and card in each style, layout, size and tab)
+# at the real screen scale and with your settings. Not anonymised: local use only.
+PanelEquipos.exe --revision estado.json folder
 
 # Regenerate the README screenshots (anonymised)
 PanelEquipos.exe --capturas estado.json docs/capturas
