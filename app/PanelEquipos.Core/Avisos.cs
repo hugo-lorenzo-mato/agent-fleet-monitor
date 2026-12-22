@@ -183,6 +183,7 @@ public static class Avisos
         }
         Add("Claude", s.ClaudeOlvidadas, s.ClaudeOlvidadaS);
         Add("Codex", s.CodexOlvidadas, s.CodexOlvidadaS);
+        Add("Antigravity", s.AgyOlvidadas, s.AgyOlvidadaS);
     }
 
     /// Pendientes de la mision (Info): una entrada por seccion sin responder.

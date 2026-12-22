@@ -67,32 +67,46 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             ? new[] { DisposicionBarra.UnaFila, DisposicionBarra.DosFilas, DisposicionBarra.Compacta }
             : new[] { c.Disposicion };
 
-        (DisposicionBarra d, List<int> mostrar, bool leyenda) plan = (orden[^1], new List<int>(), false);
-        bool hayAgentes = items.Any(it => it.EsAgente) && (c.Contenido.Claude || c.Contenido.Codex);
+        (DisposicionBarra d, List<int> mostrar, bool flotaChip, bool leyenda) plan = (orden[^1], new List<int>(), false, false);
+        bool hayCuotas = items.Any(it => it.Cl != null || it.Cx != null);
+        var flota = SeleccionResumen.ResumenFlota(items);
+        bool hayFlota = c.Contenido.Sesiones && (flota.activas > 0 || flota.agentes > 0 || flota.procesos > 0);
         foreach (var d in orden)
         {
             var med = AjustarEscalaDosFilas(l.Medidor(), c, d);
             var mm = Medidas(med, c, p, d);
-            // Leyenda global «% usado»: solo si caben TODOS los equipos con ella (nunca empuja a «+N»).
-            if (hayAgentes)
+            // Chips globales opcionales (flota «N trab.» y leyenda «% usado»): solo si caben
+            // TODOS los equipos (nunca empujan un equipo a «+N»). Prioridad: flota > leyenda.
+            if (hayFlota && hayCuotas)
             {
-                var conLey = QueCabe(med, c, mm, items, max, conLeyenda: true);
-                if (conLey.Count == items.Count) { plan = (d, conLey, true); break; }
+                var ambos = QueCabe(med, c, mm, items, max, flota, conFlota: true, conLeyenda: true);
+                if (ambos.Count == items.Count) { plan = (d, ambos, true, true); break; }
             }
-            var v = QueCabe(med, c, mm, items, max, conLeyenda: false);
-            plan = (d, v, false);
+            if (hayFlota)
+            {
+                var conFl = QueCabe(med, c, mm, items, max, flota, conFlota: true, conLeyenda: false);
+                if (conFl.Count == items.Count) { plan = (d, conFl, true, false); break; }
+            }
+            if (hayCuotas)
+            {
+                var conLey = QueCabe(med, c, mm, items, max, flota, conFlota: false, conLeyenda: true);
+                if (conLey.Count == items.Count) { plan = (d, conLey, false, true); break; }
+            }
+            var v = QueCabe(med, c, mm, items, max, flota, conFlota: false, conLeyenda: false);
+            plan = (d, v, false, false);
             if (v.Count == items.Count) break;
         }
         var lUso = AjustarEscalaDosFilas(l, c, plan.d);
         var m = Medidas(lUso, c, p, plan.d);
-        int ancho = Pintar(lUso, c, m, items, plan.mostrar, plan.leyenda);
+        int ancho = Pintar(lUso, c, m, items, plan.mostrar, flota, plan.flotaChip, plan.leyenda);
         return new Size(ancho, m.Alto);
     }
 
     /// Equipos que caben, con los que tienen avisos primero (ver PiezasBarra.Elegir).
-    List<int> QueCabe(Lienzo med, ContextoResumen c, M m, List<InfoEquipo> items, int max, bool conLeyenda)
+    List<int> QueCabe(Lienzo med, ContextoResumen c, M m, List<InfoEquipo> items, int max,
+        (int activas, int agentes, int procesos, int abiertas) flota, bool conFlota, bool conLeyenda)
     {
-        int x = Chips(med, c, m, m.PadM, conLeyenda);
+        int x = Chips(med, c, m, m.PadM, flota, conFlota, conLeyenda);
         var anchos = items.Select(it => Capsula(med, c, m, it, 0)).ToList();
         int Total(List<int> sel, int ocultos)
         {
@@ -103,20 +117,21 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         return PiezasBarra.Elegir(items, Total, max);
     }
 
-    int Pintar(Lienzo l, ContextoResumen c, M m, List<InfoEquipo> items, List<int> mostrar, bool conLeyenda)
+    int Pintar(Lienzo l, ContextoResumen c, M m, List<InfoEquipo> items, List<int> mostrar,
+        (int activas, int agentes, int procesos, int abiertas) flota, bool conFlota, bool conLeyenda)
     {
         var p = m.P;
         l.FondoTexto = p.Fondo;
         if (items.Count == 0)
         {
-            int xc = Chips(l, c, m, m.PadM, false);
+            int xc = Chips(l, c, m, m.PadM, flota, false, false);
             string msg = c.Datos is null ? (c.Error != null ? "Sin datos" : "Leyendo…") : "Sin equipos con agentes";
             Color col = c.Datos is null && c.Error != null ? p.Sev(Severidad.Critico) : p.Tenue;
             l.Texto(msg, m.Lbl, col, xc + m.PadX, l.YCentrado(m.Lbl, m.Alto / 2));
             return xc + m.PadX + l.Ancho(msg, m.Lbl) + m.PadX + m.PadM;
         }
 
-        int x = Chips(l, c, m, m.PadM, conLeyenda);
+        int x = Chips(l, c, m, m.PadM, flota, conFlota, conLeyenda);
         foreach (int i in mostrar)
             x += Capsula(l, c, m, items[i], x) + m.Gap;
         if (mostrar.Count < items.Count)
@@ -124,8 +139,9 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         return x - m.Gap + m.PadM;
     }
 
-    /// Chips globales a la izquierda: antigüedad («⚠ hace 12 min»), avisos y leyenda «% usado».
-    static int Chips(Lienzo l, ContextoResumen c, M m, int x, bool conLeyenda)
+    /// Chips globales a la izquierda: antigüedad («⚠ hace 12 min»), avisos, actividad de flota y «% usado».
+    static int Chips(Lienzo l, ContextoResumen c, M m, int x,
+        (int activas, int agentes, int procesos, int abiertas) flota, bool conFlota, bool conLeyenda)
     {
         var p = m.P;
         if (SeleccionResumen.MarcaAntiguedad(c) is string viejo)
@@ -136,9 +152,30 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             string t = m.Comp ? $"{n}" : PanelEquipos.Texto.Plural(n, "aviso", "avisos");
             x += Chip(l, m, t, p.Sev(c.Avisos.Maxima), x, punto: true) + m.Gap;
         }
+        if (conFlota && SeleccionResumen.TextoFlota(flota.activas, flota.agentes, flota.procesos, m.Comp) is string tf)
+            x += ChipFlota(l, m, tf, flota.activas > 0 || flota.agentes > 0, x) + m.Gap;
         if (conLeyenda)
             x += LeyendaUsado(l, m, x) + m.Gap;
         return x;
+    }
+
+    static int ChipFlota(Lienzo l, M m, string t, bool activo, int x)
+    {
+        var p = m.P;
+        int d = l.S(6), sep = activo ? d + l.S(5) : 0;
+        int px = l.S(8);
+        int w = px + sep + l.Ancho(t, m.Tag) + px;
+        Color bg = activo ? Formato.Atenuar(p.Verde, p.CapBg, p.Clara ? 0.14 : 0.16) : p.CapBg;
+        Color bd = activo ? Formato.Atenuar(p.Verde, p.CapBd, 0.45) : p.CapBd;
+        if (l.Pinta)
+        {
+            l.RedondeadoConBorde(bg, bd, new Rectangle(x, m.CapY, w, m.CapH), m.Radio);
+            l.FondoTexto = bg;
+            if (activo) l.Punto(p.Verde, x + px, m.CapY + (m.CapH - d) / 2, d);
+            l.Texto(t, m.Tag, activo ? p.Txt : p.Tenue, x + px + sep, l.YCentrado(m.Tag, m.CapY + m.CapH / 2));
+            l.FondoTexto = p.Fondo;
+        }
+        return w;
     }
 
     static int LeyendaUsado(Lienzo l, M m, int x)
@@ -320,6 +357,7 @@ internal sealed class EstiloCapsulas : IEstiloResumen
 
         // Caso 3: equipo con agentes conectado
         string? mide = it.Midiendo && !m.Comp ? "midiendo" : null;
+        string? procTxt = c.Contenido.Sesiones && it.Procesos > 0 ? $"{it.Procesos}p" : null;
         var segs = new List<(string t, Font f, Color c)>();
         void Add(string etiqueta, string corta, Color lc, CuotaDom? d)
         {
@@ -332,6 +370,12 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         }
         Add("Claude", "Cl", p.Claude, it.Cl);
         Add("Codex", "Cx", p.Codex, it.Cx);
+        if (it.AgyTexto is string agyTxt)
+        {
+            if (segs.Count > 0) segs.Add((m.Comp ? " " : "  ", m.Lbl, Formato.Atenuar(p.Tenue, bg, 0.55)));
+            segs.Add(("AGY ", m.Lbl, p.Antigravity));
+            segs.Add((agyTxt, m.Val, it.AgyActivas > 0 ? p.Txt : p.Tenue));
+        }
         if (segs.Count == 0) segs.Add(("—", m.Lbl, p.Tenue));
 
         string? modTxt = it.ModeloAviso is { } mod ? $"{mod.Etiqueta} {(mod.Viejo ? "~" : "")}{mod.UsadoRedondeado}%" : null;
@@ -345,15 +389,17 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             ? (m.Comp ? $"{it.Activas}" : $"{it.Activas} trab.") + (it.Agentes > 0 ? $" +{it.Agentes}" : "")
             : it.Agentes > 0 ? $"+{it.Agentes} sub." : null;
         Color actBg = Formato.Atenuar(p.Txt, bg, 0.12);
+        int gapProc = l.S(5);
+        int wProc = procTxt is null ? 0 : gapProc + l.Ancho(procTxt, m.Tag);
 
         if (m.Una)
         {
-            // ● Nombre [RAM 91%]  Claude 45%  Codex 70%  [2 trab. +1]
+            // ● Nombre 21p [RAM 91%]  Claude 45%  Codex 70%  AGY 1/2  [9 trab. +1]
             int wProb = probTxt is null ? 0 : sep + l.Ancho(probTxt, m.Tag) + l.S(12);
             int wQ = segs.Sum(z => l.Ancho(z.t, z.f));
             int wAct = actTxt is null ? 0 : sep + l.Ancho(actTxt, m.Tag) + l.S(12);
             int wMide = mide is null ? 0 : sep + l.Ancho(mide, m.Tag);
-            int w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + wMide + wProb + l.S(10) + wQ + wAct + m.PadX;
+            int w = m.PadX + dsep + l.Ancho(nombre, m.Nom) + wProc + wMide + wProb + l.S(10) + wQ + wAct + m.PadX;
             Marco(l, m, bg, bd, prob ? acento : null, x, w);
             l.FondoTexto = bg;
             int yBase = l.BaseEnCentro(m.Nom, yMid);
@@ -362,6 +408,7 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             xc += dsep;
             l.Texto(nombre, m.Nom, p.Txt, xc, l.YEnBase(m.Nom, yBase));
             xc += l.Ancho(nombre, m.Nom);
+            if (procTxt != null) { l.Texto(procTxt, m.Tag, p.Tenue, xc + gapProc, l.YEnBase(m.Tag, yBase)); xc += wProc; }
             if (mide != null) { l.Texto(mide, m.Tag, p.Tenue, xc + sep, l.YEnBase(m.Tag, yBase)); xc += wMide; }
             if (probTxt != null) xc += sep + Insignia(l, m, probTxt, probFg, probBg, xc + sep, yMid, bg);
             xc += l.S(10);
@@ -376,13 +423,13 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         }
         else
         {
-            // 2 filas o compacta: arriba nombre + insignia; abajo cuotas.
+            // 2 filas o compacta: arriba nombre + procesos + insignia; abajo cuotas/AGY.
             string? arriba = probTxt ?? actTxt;
             bool arribaEsProb = probTxt != null;
             if (arribaEsProb && actTxt != null) segs.Add(($"  · {actTxt}", m.Tag, p.Txt));
             int wBadge = arriba is null ? 0 : l.Ancho(arriba, m.Tag) + l.S(10);
             int wMide = mide is null ? 0 : sep + l.Ancho(mide, m.Tag);
-            int wTop = dsep + l.Ancho(nombre, m.Nom) + wMide + (wBadge > 0 ? sep + wBadge : 0);
+            int wTop = dsep + l.Ancho(nombre, m.Nom) + wProc + wMide + (wBadge > 0 ? sep + wBadge : 0);
             int wBot = segs.Sum(z => l.Ancho(z.t, z.f));
             int w = m.PadX + Math.Max(wTop, wBot) + m.PadX;
             Marco(l, m, bg, bd, prob ? acento : null, x, w);
@@ -390,9 +437,16 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             int bhBadge = l.Metrica(m.Tag).CapH + l.S(6);
             var (yMidTop, yBaseTop, yBaseBot) = Filas(l, m);
             l.Punto(dot, x + m.PadX, yMidTop - dd / 2, dd);
-            l.Texto(nombre, m.Nom, p.Txt, x + m.PadX + dsep, l.YEnBase(m.Nom, yBaseTop));
+            int xTop = x + m.PadX + dsep;
+            l.Texto(nombre, m.Nom, p.Txt, xTop, l.YEnBase(m.Nom, yBaseTop));
+            xTop += l.Ancho(nombre, m.Nom);
+            if (procTxt != null)
+            {
+                l.Texto(procTxt, m.Tag, p.Tenue, xTop + gapProc, l.YEnBase(m.Tag, yBaseTop));
+                xTop += wProc;
+            }
             if (mide != null)
-                l.Texto(mide, m.Tag, p.Tenue, x + m.PadX + dsep + l.Ancho(nombre, m.Nom) + sep, l.YEnBase(m.Tag, yBaseTop));
+                l.Texto(mide, m.Tag, p.Tenue, xTop + sep, l.YEnBase(m.Tag, yBaseTop));
             if (arriba != null && l.Pinta)
             {
                 int bx = x + w - m.PadX - wBadge;

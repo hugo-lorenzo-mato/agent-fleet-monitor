@@ -124,6 +124,7 @@ fi
 # ultima escritura de su transcripcion. Solo se mira en procesos con mas de OLVIDO segundos.
 OLVIDO=${PANEL_OLVIDO_S:-86400}
 PROC_DIR=${PANEL_PROC:-/proc}
+AGY_DIR=${PANEL_AGY_DIR:-$HOME/.gemini/antigravity-cli}
 s_claude=0; c_act=0; c_ag=0; c_olv=0; c_olv_s=0
 for f in "$HOME"/.claude/sessions/*.json; do
   [ -r "$f" ] || continue
@@ -160,40 +161,239 @@ for f in "$HOME"/.claude/sessions/*.json; do
     done
   done
 done
-# Codex: una sola pasada sobre /proc (argumentos separados por NUL) para no
-# confundir palabras del prompt con subcomandos y excluir app-server y los hijos
-# codex-linux-sandbox (que comparten comm=codex pero no son sesiones).
-# Actividad y subagentes: rollouts ABIERTOS en /proc/<pid>/fd de todos los
-# procesos de Codex (incluido app-server, que es quien mantiene abiertos los
-# rollouts de las TUI y sus subagentes), sin duplicados. Asi un proceso muerto
-# deja de contar al instante y una herramienta larga (>30 min) sigue contando.
-s_codex=0; cx_todos=(); cx_tui_pids=()
+# Procesos de agentes en una sola pasada sobre /proc (argumentos separados por NUL):
+#   - claude: cuenta total de procesos y workers en modo no interactivo (-p / --print).
+#   - codex : excluye app-server y los hijos codex-linux-sandbox de sesiones, pero
+#             registra el total de procesos (x_proc) y los workers exec (x_wrk).
+#   - agy   : sesiones y procesos de Antigravity CLI.
+# Actividad y subagentes de Codex: rollouts ABIERTOS en /proc/<pid>/fd de todos los
+# procesos de Codex (incluido app-server, que mantiene abiertos los rollouts de las
+# TUI y sus subagentes), sin duplicados. Asi un proceso muerto deja de contar al
+# instante y una herramienta larga (>30 min) sigue contando.
+c_proc=0; c_wrk=0
+s_codex=0; x_proc=0; x_wrk=0; cx_todos=(); cx_tui_pids=()
+s_agy=0; a_proc=0; a_wrk=0; agy_pids=()
 for comm_f in "$PROC_DIR"/[0-9]*/comm; do
   [ -r "$comm_f" ] || continue
   IFS= read -r comm_v <"$comm_f" 2>/dev/null || continue
-  [ "$comm_v" = "codex" ] || continue
+  case "$comm_v" in
+    claude|codex|agy) ;;
+    *) continue ;;
+  esac
   p=${comm_f#"$PROC_DIR/"}; p=${p%/comm}
   a=(); mapfile -d '' -t a 2>/dev/null <"$PROC_DIR/$p/cmdline" || continue
-  [ "${#a[@]}" -gt 0 ] && [ "${a[0]##*/}" != "codex-linux-sandbox" ] || continue
-  sub=tui
-  i=1
-  while [ "$i" -lt "${#a[@]}" ]; do
-    x=${a[i]}
-    case "$x" in
-      --) break ;;
-      -m|--model|-c|--config|-s|--sandbox|-C|--cd|-p|--profile|-a|--ask-for-approval|-i|--image|-o|--output-last-message|--add-dir|--output-schema|--color|--local-provider)
-        i=$((i + 2)); continue ;;
-      -*) i=$((i + 1)); continue ;;
-      app-server|exec) sub=$x; break ;;
-      *) sub=tui; break ;;
-    esac
-  done
-  cx_todos+=("$p")
-  if [ "$sub" != "app-server" ]; then
-    s_codex=$((s_codex + 1))
-    [ "$sub" = "tui" ] && cx_tui_pids+=("$p")
-  fi
+  [ "${#a[@]}" -gt 0 ] || continue
+  case "$comm_v" in
+    claude)
+      c_proc=$((c_proc + 1))
+      i=1
+      while [ "$i" -lt "${#a[@]}" ]; do
+        x=${a[i]}
+        case "$x" in
+          --) break ;;
+          -r|--resume|--model|--permission-mode|--effort|--add-dir|--output-format|--input-format|--system-prompt|--append-system-prompt|--allowedTools|--disallowedTools|--mcp-config|--settings|--session-id|--fallback-model|--max-turns|--max-budget-usd)
+            i=$((i + 2)); continue ;;
+          -p|--print) c_wrk=$((c_wrk + 1)); break ;;
+        esac
+        i=$((i + 1))
+      done
+      ;;
+    codex)
+      x_proc=$((x_proc + 1))
+      [ "${a[0]##*/}" != "codex-linux-sandbox" ] || continue
+      sub=tui
+      i=1
+      while [ "$i" -lt "${#a[@]}" ]; do
+        x=${a[i]}
+        case "$x" in
+          --) break ;;
+          -m|--model|-c|--config|-s|--sandbox|-C|--cd|-p|--profile|-a|--ask-for-approval|-i|--image|-o|--output-last-message|--add-dir|--output-schema|--color|--local-provider)
+            i=$((i + 2)); continue ;;
+          -*) i=$((i + 1)); continue ;;
+          app-server|exec) sub=$x; break ;;
+          *) sub=tui; break ;;
+        esac
+      done
+      cx_todos+=("$p")
+      if [ "$sub" != "app-server" ]; then
+        s_codex=$((s_codex + 1))
+        if [ "$sub" = "exec" ]; then x_wrk=$((x_wrk + 1)); else cx_tui_pids+=("$p"); fi
+      fi
+      ;;
+    agy)
+      a_proc=$((a_proc + 1))
+      sub=tui
+      i=1
+      while [ "$i" -lt "${#a[@]}" ]; do
+        x=${a[i]}
+        case "$x" in
+          --) break ;;
+          -p|--print|--prompt|--print=*|--prompt=*) sub=worker; break ;;
+          --add-dir|--agent|--conversation|-r|--resume|--effort|--hub-port|-i|--prompt-interactive|--input-format|--output-format|--json-schema|--log-file|--mode|--model|--print-timeout|--project|--settings)
+            i=$((i + 2)); continue ;;
+          -*) ;;
+          agent|agents|changelog|conversations|help|install|login|logout|mcp|mic-serve|models|plugin|plugins|remote-control|server|update|usage) sub=otro; break ;;
+          *) break ;;
+        esac
+        i=$((i + 1))
+      done
+      if [ "$sub" != "otro" ]; then
+        s_agy=$((s_agy + 1))
+        agy_pids+=("$p")
+        [ "$sub" = "worker" ] && a_wrk=$((a_wrk + 1))
+      fi
+      ;;
+  esac
 done
+[ "$c_proc" -lt "$s_claude" ] && c_proc=$s_claude
+[ "$x_proc" -lt "$s_codex" ] && x_proc=$s_codex
+[ "$a_proc" -lt "$s_agy" ] && a_proc=$s_agy
+
+# Antigravity (agy): actividad, subagentes y olvidadas cruzando los descriptores
+# abiertos de cada proceso agy (presence/<id>.lock o conversations/<id>.db*) con
+# conversation_summaries.db en solo lectura (sin crear -wal/-shm).
+a_act=0; a_ag=0; a_olv=0; a_olv_s=0; a_act_ok=true
+if [ "$s_agy" -gt 0 ]; then
+  a_act_ok=false
+  if [ -f "$AGY_DIR/conversation_summaries.db" ] && command -v python3 >/dev/null 2>&1; then
+    agy_lista=""
+    for p in "${agy_pids[@]}"; do
+      cids=""
+      for fd in "$PROC_DIR/$p/fd/"*; do
+        [ -L "$fd" ] || continue
+        ruta=$(readlink "$fd" 2>/dev/null) || continue
+        cid=""
+        case "$ruta" in
+          */presence/*.lock) cid=${ruta##*/}; cid=${cid%.lock} ;;
+          */conversations/*.db-wal) cid=${ruta##*/}; cid=${cid%.db-wal} ;;
+          */conversations/*.db-shm) cid=${ruta##*/}; cid=${cid%.db-shm} ;;
+          */conversations/*.db) cid=${ruta##*/}; cid=${cid%.db} ;;
+        esac
+        [ -n "$cid" ] || continue
+        case ",$cids," in
+          *,"$cid",*) ;;
+          *) cids="${cids}${cids:+,}$cid" ;;
+        esac
+      done
+      et=$(ps -o etimes= -p "$p" 2>/dev/null | tr -dc '0-9')
+      agy_lista="${agy_lista}${agy_lista:+$'\n'}${p}"$'\t'"${et:-0}"$'\t'"${cids}"
+    done
+    a_ok=""
+    read -r a_ok a_act a_ag a_olv a_olv_s < <(
+      AGY_LISTA="$agy_lista" timeout 3 python3 - "$AGY_DIR/conversation_summaries.db" "$now" "$OLVIDO" 2>/dev/null <<'PY'
+import datetime as dt
+import os
+import sqlite3
+import sys
+
+db_path, now, olvido = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+procs = []
+for line in os.environ.get("AGY_LISTA", "").splitlines():
+    parts = line.split("\t")
+    if len(parts) < 3 or not parts[0]:
+        continue
+    et = int(parts[1]) if parts[1].isdigit() else 0
+    cids = [c for c in parts[2].split(",") if c]
+    procs.append((et, cids))
+
+def parse_ts(val):
+    if not val:
+        return None
+    if isinstance(val, (int, float)):
+        return int(val / 1000) if val > 100_000_000_000 else int(val)
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        s = s.replace(" ", "T").replace("Z", "+00:00")
+        if "." in s:
+            head, rest = s.split(".", 1)
+            tz_idx = max(rest.find("+"), rest.find("-"))
+            frac, tz = (rest[:tz_idx], rest[tz_idx:]) if tz_idx != -1 else (rest, "")
+            s = f"{head}.{frac[:6]}{tz}"
+        t = dt.datetime.fromisoformat(s)
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=dt.timezone.utc)
+        return int(t.timestamp())
+    except ValueError:
+        return None
+
+act = ag = olv = olv_s = 0
+try:
+    extra = "" if os.path.exists(db_path + "-wal") else "&immutable=1"
+    con = sqlite3.connect(f"file:{db_path}?mode=ro{extra}", uri=True, timeout=0.5)
+    rows = {}
+    parents = {}
+    for cid, status, nfi, killed, parent, lmt in con.execute(
+        "SELECT conversation_id, status, not_fully_idle, killed, parent_conversation_id, last_modified_time "
+        "FROM conversation_summaries"
+    ):
+        rows[cid] = (status or "", bool(nfi), bool(killed), parent or "", parse_ts(lmt))
+        if parent:
+            parents[cid] = parent
+    try:
+        for cid, pid_c in con.execute("SELECT conversation_id, parent_id FROM conversation_parents"):
+            if pid_c and cid not in parents:
+                parents[cid] = pid_c
+    except sqlite3.Error:
+        pass
+    con.close()
+
+    def ancestor_in(cid, grupo):
+        seen = set()
+        cur = parents.get(cid)
+        while cur and cur not in seen:
+            if cur in grupo:
+                return True
+            seen.add(cur)
+            cur = parents.get(cur)
+        return False
+
+    live_cids = set()
+    for et, cids in procs:
+        cid_set = set(cids)
+        # Si el mismo proceso abre un .db de un subagente y el de su padre, nos quedamos con las raices.
+        raices = [c for c in cids if not ancestor_in(c, cid_set)]
+        live_cids.update(raices)
+        is_act = False
+        ult = now - et if et > 0 else now
+        tiene_fila = False
+        for cid in raices:
+            info = rows.get(cid)
+            if not info:
+                continue
+            tiene_fila = True
+            status, nfi, killed, _, lmt = info
+            if not killed and (status == "CASCADE_RUN_STATUS_RUNNING" or nfi):
+                is_act = True
+            if lmt is not None and lmt > ult:
+                ult = lmt
+        if is_act:
+            act += 1
+        elif et > olvido and tiene_fila and (now - ult) > olvido:
+            olv += 1
+            if (now - ult) > olv_s:
+                olv_s = now - ult
+
+    for cid, (status, nfi, killed, _, _) in rows.items():
+        if cid in live_cids or killed or not (status == "CASCADE_RUN_STATUS_RUNNING" or nfi):
+            continue
+        if ancestor_in(cid, live_cids):
+            ag += 1
+    print(f"ok {act} {ag} {olv} {olv_s}")
+except Exception:
+    pass
+PY
+    )
+    [ "$a_ok" = "ok" ] && a_act_ok=true
+  fi
+fi
+a_act=${a_act:-0}; a_ag=${a_ag:-0}; a_olv=${a_olv:-0}; a_olv_s=${a_olv_s:-0}
+[ "$a_act" -gt "$s_agy" ] && a_act=$s_agy
+agy_inst=null
+if [ "$s_agy" -gt 0 ] || [ "$a_proc" -gt 0 ] || [ -f "$AGY_DIR/conversation_summaries.db" ]; then
+  agy_inst=$(jq -n -c --argjson act "$a_act_ok" '{instalado: true, actividad: $act}')
+fi
 
 x_act=0; x_ag=0
 if [ "${#cx_todos[@]}" -gt 0 ]; then
@@ -216,6 +416,7 @@ if [ "${#cx_todos[@]}" -gt 0 ]; then
     done
   done
   [ "$x_act" -gt "$s_codex" ] && s_codex=$x_act
+  [ "$x_proc" -lt "$s_codex" ] && x_proc=$s_codex
 fi
 
 # Codex olvidadas. La interfaz interactiva no deja abierto su rollout, asi que cada proceso
@@ -374,16 +575,22 @@ PY
 fi
 
 jq -n -c --argjson now "$now" --argjson cfg "$claude_cfg" --argjson vivo "$claude_vivo" \
-  --argjson cx "$codex_cuenta" --argjson rl "$codex_rl" \
-  --argjson sc "$s_claude" --argjson sx "$s_codex" \
-  --argjson ca "$c_act" --argjson cg "$c_ag" --argjson xa "$x_act" --argjson xg "$x_ag" \
+  --argjson cx "$codex_cuenta" --argjson rl "$codex_rl" --argjson agy "$agy_inst" \
+  --argjson sc "$s_claude" --argjson sx "$s_codex" --argjson sa "$s_agy" \
+  --argjson ca "$c_act" --argjson cg "$c_ag" --argjson cp "$c_proc" --argjson cw "$c_wrk" \
+  --argjson xa "$x_act" --argjson xg "$x_ag" --argjson xp "$x_proc" --argjson xw "$x_wrk" \
+  --argjson aa "$a_act" --argjson ag "$a_ag" --argjson ap "$a_proc" --argjson aw "$a_wrk" \
   --argjson tokens "${tokens_codex:-null}" --argjson tmux "$tmux_counts" \
   --argjson co "$c_olv" --argjson cos "$c_olv_s" --argjson xo "$x_olv" --argjson xos "$x_olv_s" \
+  --argjson ao "$a_olv" --argjson aos "$a_olv_s" \
   --argjson mid "$midiendo" --slurpfile pend <(printf '%s\n' "$pendientes") '
   {leido: $now,
    claude: ($cfg + {vivo: $vivo}),
    codex: {email: ($cx.email // null), plan: ($cx.plan // $rl.plan // null), cuota: $rl},
+   antigravity: $agy,
    tokens_codex_hoy: $tokens, tmux: $tmux, midiendo: $mid, pendientes: ($pend[0] // null),
-   sesiones: {claude: $sc, claude_activas: $ca, claude_agentes: $cg,
-              codex: $sx, codex_activas: $xa, codex_agentes: $xg,
-              claude_olvidadas: $co, claude_olvidada_s: $cos, codex_olvidadas: $xo, codex_olvidada_s: $xos}}'
+   sesiones: {claude: $sc, claude_activas: $ca, claude_agentes: $cg, claude_procesos: $cp, claude_workers: $cw,
+              codex: $sx, codex_activas: $xa, codex_agentes: $xg, codex_procesos: $xp, codex_workers: $xw,
+              agy: $sa, agy_activas: $aa, agy_agentes: $ag, agy_procesos: $ap, agy_workers: $aw,
+              claude_olvidadas: $co, claude_olvidada_s: $cos, codex_olvidadas: $xo, codex_olvidada_s: $xos,
+              agy_olvidadas: $ao, agy_olvidada_s: $aos}}'

@@ -13,7 +13,7 @@ import textwrap
 import time
 
 ROOT = Path(__file__).resolve().parent
-HEADERS = ("Equipo", "Red", "Claude", "Codex", "Tokens hoy", "tmux U/W", "CPU/RAM")
+HEADERS = ("Equipo", "Red", "Claude", "Codex", "AGY", "Tokens hoy", "tmux U/W", "CPU/RAM")
 EMPTY = "—"
 
 
@@ -130,11 +130,39 @@ def activity(machine, field, now):
     data = machine.get("sesiones")
     if not data or not machine.get("lectura_actual"):
         return f"{used} · {EMPTY}" if used != EMPTY else EMPTY
-    current = f"{data[field + '_activas']}/{data[field]}"
-    agents = data[field + "_agentes"]
+    ses = data.get(field, 0) or 0
+    act = data.get(field + "_activas", 0) or 0
+    agents = data.get(field + "_agentes", 0) or 0
+    procs = max(data.get(field + "_procesos", 0) or 0, ses)
+    current = f"{act}/{ses}"
     if agents:
         current += f"+{agents}"
+    if procs > ses:
+        current += f" ({procs}p)"
     return f"{used} · {current}" if used != EMPTY else current
+
+
+def agy_activity(machine):
+    agy_meta = machine.get("antigravity") or {}
+    data = machine.get("sesiones")
+    has_agy = bool(agy_meta.get("instalado")) or (
+        isinstance(data, dict) and ((data.get("agy", 0) or 0) > 0 or (data.get("agy_procesos", 0) or 0) > 0)
+    )
+    if not has_agy:
+        return EMPTY
+    if not data or not machine.get("lectura_actual"):
+        return EMPTY
+    ses = data.get("agy", 0) or 0
+    act = data.get("agy_activas", 0) or 0
+    agents = data.get("agy_agentes", 0) or 0
+    procs = max(data.get("agy_procesos", 0) or 0, ses)
+    act_ok = agy_meta.get("actividad") is not False
+    out = f"{act}/{ses}" if act_ok else f"{EMPTY}/{ses}"
+    if act_ok and agents:
+        out += f"+{agents}"
+    if procs > ses:
+        out += f" ({procs}p)"
+    return out
 
 
 def tokens_text(value):
@@ -167,6 +195,7 @@ def rows_for(snapshot, now=None):
             machine["nombre"], network,
             activity(machine, "claude", now),
             activity(machine, "codex", now),
+            agy_activity(machine),
             tokens_text(machine.get("tokens_codex_hoy") if machine.get("lectura_actual") else None),
             f"{tmux['ubuntu']}/{tmux['windows']}" if tmux is not None else EMPTY,
             cpu_ram,
@@ -176,7 +205,8 @@ def rows_for(snapshot, now=None):
 
 LEGEND = (
     "Claude/Codex: cuota usada (la mayor entre 5 h y semanal; «5h» si manda la de 5 h) · "
-    "trabajando/abiertas (+subagentes). ~ dato de hace más de 1 h. ↺ reinicio cumplido, pendiente de lectura.",
+    "trabajando/abiertas (+subagentes, Np procesos si difiere). ~ dato de hace más de 1 h. ↺ reinicio cumplido.",
+    "AGY: trabajando/abiertas de Antigravity CLI (sin cuota local; —/N si no se pudo leer la actividad).",
     "Tokens: uso de Codex registrado hoy en cada equipo, incluida caché. U/W: Ubuntu/Windows.",
     "— indica que el dato no está disponible en esta lectura.",
 )
@@ -195,17 +225,17 @@ def terminal(rows, subtitle, cloud, width):
         print("\n".join(full))
     else:
         network = {"En línea": "Sí", "Fuera": "No", "Sin datos": "?"}
-        compact = [(name, network[red], claude.replace(" · ", " "), codex.replace(" · ", " "), tokens)
-                   for name, red, claude, codex, tokens, _, _ in rows]
-        primary = table_lines(("Equipo", "Red", "Claude", "Codex", "Tokens"), compact, " ")
+        compact = [(name, network[red], claude.replace(" · ", " "), codex.replace(" · ", " "), agy, tokens)
+                   for name, red, claude, codex, agy, tokens, _, _ in rows]
+        primary = table_lines(("Equipo", "Red", "Claude", "Codex", "AGY", "Tokens"), compact, " ")
         if max(map(len, primary)) <= width:
             secondary = table_lines(("Equipo", "tmux U/W", "CPU/RAM"),
-                                    [(row[0], row[5], row[6]) for row in rows], " ")
+                                    [(row[0], row[6], row[7]) for row in rows], " ")
         else:
-            primary = table_lines(("Equipo", "Red", "Claude", "Codex"),
-                                  [row[:4] for row in compact], " ")
+            primary = table_lines(("Equipo", "Red", "Claude", "Codex", "AGY"),
+                                  [row[:5] for row in compact], " ")
             secondary = table_lines(("Equipo", "Tokens", "tmux", "CPU/RAM"),
-                                    [(row[0], *row[4:]) for row in rows], " ")
+                                    [(row[0], *row[5:]) for row in rows], " ")
         print("\n".join(primary))
         print()
         print("\n".join(secondary))

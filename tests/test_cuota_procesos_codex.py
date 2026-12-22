@@ -2,10 +2,12 @@
 una sola pasada con argumentos separados por NUL y rollouts abiertos en /proc/<pid>/fd.
 Cubre los casos A-G de la revision adversarial, codex-linux-sandbox y subagentes."""
 
+import datetime as dt
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -46,16 +48,21 @@ class ProcesosCodexTest(unittest.TestCase):
         for i, destino in enumerate(fds, start=3):
             (d / "fd" / str(i)).symlink_to(destino)
 
-    def ejecutar(self):
+    def ejecutar_completo(self, extra_env=None):
         env = {
             "HOME": str(self.home),
             "PATH": os.environ["PATH"],
             "LC_ALL": "C.UTF-8",
             "PANEL_PROC": str(self.proc),
         }
+        if extra_env:
+            env.update(extra_env)
         salida = subprocess.run(["bash", str(CUOTA)], env=env, capture_output=True,
                                 text=True, timeout=60, check=True).stdout
-        return json.loads(salida)["sesiones"]
+        return json.loads(salida)
+
+    def ejecutar(self):
+        return self.ejecutar_completo()["sesiones"]
 
     def test_cuenta_exec_del_binario_autonomo_y_no_app_server_ni_sandbox(self):
         self.proc_codex(101, ["/home/u/.codex/packages/app-server-daemon/releases/0.179/bin/codex", "app-server", "--listen", "unix://x"])
@@ -121,6 +128,178 @@ class ProcesosCodexTest(unittest.TestCase):
         self.proc_codex(210, ["/usr/bin/codex", "app-server"], fds=[r_sub, r_sub])
         ses = self.ejecutar()
         self.assertEqual((ses["codex"], ses["codex_activas"], ses["codex_agentes"]), (1, 0, 1))
+
+    def test_desglose_procesos_y_workers_claude_y_codex(self):
+        # Claude: 1 interactiva + 1 worker (-p); la interactiva lleva --append-system-prompt -p (no es worker).
+        self.proc_codex(301, ["claude", "--resume", "abc", "--append-system-prompt", "-p"], comm="claude")
+        self.proc_codex(302, ["claude", "-p", "--model", "claude-opus-5-6"], comm="claude")
+        # Codex: 1 TUI + 2 exec + 1 app-server + 1 codex-linux-sandbox -> 3 sesiones, 2 exec, 5 procesos.
+        self.proc_codex(303, ["/usr/bin/codex", "--dangerously-bypass-approvals-and-sandbox"])
+        self.proc_codex(304, ["/usr/bin/codex", "exec", "tarea 1"])
+        self.proc_codex(305, ["/usr/bin/codex", "exec", "tarea 2"])
+        self.proc_codex(306, ["/usr/bin/codex", "app-server", "--listen", "unix://x"])
+        self.proc_codex(307, ["codex-linux-sandbox", "--launcher-statm-fd=3"])
+        ses = self.ejecutar()
+        self.assertEqual(ses["claude_procesos"], 2)
+        self.assertEqual(ses["claude_workers"], 1)
+        self.assertEqual(ses["codex"], 3)
+        self.assertEqual(ses["codex_workers"], 2)
+        self.assertEqual(ses["codex_procesos"], 5)
+
+    def test_antigravity_sesiones_activas_subagentes_y_huerfanos(self):
+        agy_dir = self.home / ".gemini" / "antigravity-cli"
+        (agy_dir / "presence").mkdir(parents=True)
+        (agy_dir / "conversations").mkdir(parents=True)
+        lock_run = agy_dir / "presence" / "conv-run.lock"
+        db_idle = agy_dir / "conversations" / "conv-idle.db"
+        lock_run.write_text("")
+        db_idle.write_text("")
+
+        now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        con = sqlite3.connect(agy_dir / "conversation_summaries.db")
+        con.execute("""CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL DEFAULT "",
+            not_fully_idle NUMERIC NOT NULL DEFAULT 0,
+            killed NUMERIC NOT NULL DEFAULT 0,
+            parent_conversation_id TEXT NOT NULL DEFAULT "",
+            last_modified_time TEXT NOT NULL DEFAULT ""
+        )""")
+        con.executemany(
+            "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                ("conv-run", "CASCADE_RUN_STATUS_RUNNING", 1, 0, "", now_iso),
+                ("conv-idle", "CASCADE_RUN_STATUS_IDLE", 0, 0, "", now_iso),
+                ("conv-sub-activo", "CASCADE_RUN_STATUS_RUNNING", 1, 0, "conv-run", now_iso),
+                ("conv-sub-muerto", "CASCADE_RUN_STATUS_RUNNING", 1, 1, "conv-run", now_iso),
+                ("conv-sub-idle", "CASCADE_RUN_STATUS_IDLE", 0, 0, "conv-run", now_iso),
+                # Huerfano sin proceso agy vivo: no debe contar ni como activo ni como subagente.
+                ("conv-huerf", "CASCADE_RUN_STATUS_RUNNING", 1, 0, "", now_iso),
+                ("conv-sub-huerf", "CASCADE_RUN_STATUS_RUNNING", 1, 0, "conv-huerf", now_iso),
+            ],
+        )
+        con.commit()
+        con.close()
+
+        self.proc_codex(401, ["agy", "--dangerously-skip-permissions"], comm="agy", fds=[lock_run])
+        self.proc_codex(402, ["agy", "-p", "analiza"], comm="agy", fds=[db_idle])
+        res = self.ejecutar_completo({"PANEL_AGY_DIR": str(agy_dir)})
+        self.assertEqual(res["antigravity"], {"instalado": True, "actividad": True})
+        ses = res["sesiones"]
+        self.assertEqual(ses["agy"], 2)
+        self.assertEqual(ses["agy_activas"], 1)
+        self.assertEqual(ses["agy_agentes"], 1)
+        self.assertEqual(ses["agy_procesos"], 2)
+        self.assertEqual(ses["agy_workers"], 1)
+
+    def test_agy_cli_real_flags_y_subcomandos_no_sesion(self):
+        # --print cuenta como worker; -i run es interactiva (no worker); server run es subcomando (no sesion).
+        self.proc_codex(501, ["agy", "--print", "hola"], comm="agy")
+        self.proc_codex(502, ["agy", "-i", "run"], comm="agy")
+        self.proc_codex(503, ["agy", "server", "run"], comm="agy")
+        self.proc_codex(504, ["agy", "--model", "gemini", "usage"], comm="agy")
+        res = self.ejecutar_completo({"PANEL_AGY_DIR": str(self.home / "no-db")})
+        ses = res["sesiones"]
+        self.assertEqual(ses["agy_procesos"], 4)
+        self.assertEqual(ses["agy"], 2)
+        self.assertEqual(ses["agy_workers"], 1)
+        # Sin DB, la actividad se marca como desconocida (actividad: false).
+        self.assertEqual(res["antigravity"], {"instalado": True, "actividad": False})
+
+    def test_agy_solo_lectura_no_crea_wal_ni_shm_y_tolera_esquema_roto(self):
+        agy_dir = self.home / ".gemini" / "antigravity-cli"
+        (agy_dir / "presence").mkdir(parents=True)
+        lock_f = agy_dir / "presence" / "conv-1.lock"
+        lock_f.write_text("")
+        db_path = agy_dir / "conversation_summaries.db"
+        con = sqlite3.connect(db_path)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("""CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL DEFAULT "",
+            not_fully_idle NUMERIC NOT NULL DEFAULT 0,
+            killed NUMERIC NOT NULL DEFAULT 0,
+            parent_conversation_id TEXT NOT NULL DEFAULT "",
+            last_modified_time TEXT NOT NULL DEFAULT ""
+        )""")
+        con.execute(
+            "INSERT INTO conversation_summaries VALUES ('conv-1', 'CASCADE_RUN_STATUS_RUNNING', 1, 0, '', ?)",
+            (dt.datetime.now(dt.timezone.utc).isoformat(),),
+        )
+        con.commit()
+        con.close()
+        # Tras cerrar limpiamente, no existen -wal ni -shm; la sonda NO debe crearlos.
+        self.assertFalse((agy_dir / "conversation_summaries.db-wal").exists())
+        self.assertFalse((agy_dir / "conversation_summaries.db-shm").exists())
+
+        self.proc_codex(510, ["agy"], comm="agy", fds=[lock_f])
+        res = self.ejecutar_completo({"PANEL_AGY_DIR": str(agy_dir)})
+        self.assertEqual(res["antigravity"], {"instalado": True, "actividad": True})
+        self.assertEqual(res["sesiones"]["agy_activas"], 1)
+        self.assertFalse((agy_dir / "conversation_summaries.db-wal").exists(), "la sonda no debe crear -wal")
+        self.assertFalse((agy_dir / "conversation_summaries.db-shm").exists(), "la sonda no debe crear -shm")
+
+        # Esquema incompatible -> actividad: false.
+        db_roto = self.home / "roto" / "conversation_summaries.db"
+        db_roto.parent.mkdir()
+        con2 = sqlite3.connect(db_roto)
+        con2.execute("CREATE TABLE otra (id TEXT)")
+        con2.commit()
+        con2.close()
+        res2 = self.ejecutar_completo({"PANEL_AGY_DIR": str(db_roto.parent)})
+        self.assertEqual(res2["antigravity"], {"instalado": True, "actividad": False})
+
+    def test_agy_mismo_proceso_con_fd_de_padre_e_hijo_y_olvidadas(self):
+        agy_dir = self.home / ".gemini" / "antigravity-cli"
+        (agy_dir / "presence").mkdir(parents=True)
+        (agy_dir / "conversations").mkdir(parents=True)
+        lock_padre = agy_dir / "presence" / "conv-padre.lock"
+        db_hijo = agy_dir / "conversations" / "conv-hijo.db"
+        lock_viejo = agy_dir / "presence" / "conv-viejo.lock"
+        lock_sin_fila = agy_dir / "presence" / "conv-desconocido.lock"
+        for f in (lock_padre, db_hijo, lock_viejo, lock_sin_fila):
+            f.write_text("")
+
+        ahora = dt.datetime.now(dt.timezone.utc)
+        viejo_iso = (ahora - dt.timedelta(hours=2)).isoformat()
+        con = sqlite3.connect(agy_dir / "conversation_summaries.db")
+        con.execute("""CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL DEFAULT "",
+            not_fully_idle NUMERIC NOT NULL DEFAULT 0,
+            killed NUMERIC NOT NULL DEFAULT 0,
+            parent_conversation_id TEXT NOT NULL DEFAULT "",
+            last_modified_time TEXT NOT NULL DEFAULT ""
+        )""")
+        con.executemany(
+            "INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                # Padre en espera, subagente trabajando: el padre NO debe marcarse activo por abrir el .db del hijo.
+                ("conv-padre", "CASCADE_RUN_STATUS_IDLE", 0, 0, "", ahora.isoformat()),
+                ("conv-hijo", "CASCADE_RUN_STATUS_RUNNING", 1, 0, "conv-padre", ahora.isoformat()),
+                ("conv-viejo", "CASCADE_RUN_STATUS_IDLE", 0, 0, "", viejo_iso),
+            ],
+        )
+        con.commit()
+        con.close()
+
+        # Usamos dos procesos reales durmiendo 2 s para que ps -o etimes > PANEL_OLVIDO_S=1.
+        p_viejo = subprocess.Popen(["sleep", "20"])
+        p_desc = subprocess.Popen(["sleep", "20"])
+        self.addCleanup(lambda: (p_viejo.terminate(), p_viejo.wait()))
+        self.addCleanup(lambda: (p_desc.terminate(), p_desc.wait()))
+        time.sleep(2.1)
+
+        self.proc_codex(520, ["agy"], comm="agy", fds=[lock_padre, db_hijo])
+        self.proc_codex(p_viejo.pid, ["agy"], comm="agy", fds=[lock_viejo])
+        self.proc_codex(p_desc.pid, ["agy"], comm="agy", fds=[lock_sin_fila])
+        res = self.ejecutar_completo({"PANEL_AGY_DIR": str(agy_dir), "PANEL_OLVIDO_S": "1"})
+        ses = res["sesiones"]
+        self.assertEqual(ses["agy"], 3)
+        self.assertEqual(ses["agy_activas"], 0)
+        self.assertEqual(ses["agy_agentes"], 1)
+        # Solo p_viejo tiene fila en DB antigua; p_desc (sin fila) NO debe marcarse olvidada (R4).
+        self.assertEqual(ses["agy_olvidadas"], 1)
 
 
 if __name__ == "__main__":

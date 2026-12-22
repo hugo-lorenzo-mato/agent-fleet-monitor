@@ -410,6 +410,21 @@ class Recolector(unittest.TestCase):
         self.assertNotIn("wsl.exe -l", self.ssh_log())
         self.assertNotIn("wsl.exe -d", self.ssh_log())
 
+    def test_antigravity_y_procesos_pasan_en_la_salida(self):
+        ubu = ubuntu()
+        ubu["antigravity"] = {"instalado": True}
+        ubu["sesiones"].update({
+            "claude_procesos": 4, "claude_workers": 1,
+            "codex": 3, "codex_activas": 2, "codex_procesos": 5, "codex_workers": 2,
+            "agy": 2, "agy_activas": 1, "agy_agentes": 0, "agy_procesos": 2, "agy_workers": 0,
+        })
+        self.poner("local", RECURSOS, ubu)
+        eqs, _ = self.ejecutar([{"nombre": "Principal", "tailscale": "", "ssh": "local"}])
+        q = eqs["Principal"]
+        self.assertEqual(q["antigravity"], {"instalado": True})
+        self.assertEqual(q["sesiones"]["codex_procesos"], 5)
+        self.assertEqual(q["sesiones"]["agy_activas"], 1)
+
 
 # ---------------------------------------------------------------------------
 # consulta.py
@@ -457,6 +472,28 @@ class Consulta(unittest.TestCase):
         snapshot = {"generado": AHORA, "equipos": [{"nombre": "Movil", "recursos": None, "tailscale": None}]}
         filas = self.c.rows_for(snapshot)
         self.assertEqual(filas[0][0], "Movil")
+
+    def test_agy_y_procesos_en_consulta(self):
+        snapshot = {
+            "generado": AHORA,
+            "equipos": [{
+                "nombre": "HP", "lectura_actual": True, "recursos": None, "tailscale": {"propio": True},
+                "antigravity": {"instalado": True},
+                "codex": {"semanal": {"pct": 40, "at": AHORA}},
+                "sesiones": {
+                    "claude": 1, "claude_activas": 1, "claude_agentes": 0, "claude_procesos": 1,
+                    "codex": 3, "codex_activas": 2, "codex_agentes": 1, "codex_procesos": 5,
+                    "agy": 2, "agy_activas": 1, "agy_agentes": 0, "agy_procesos": 2,
+                },
+            }],
+        }
+        fila = self.c.rows_for(snapshot)[0]
+        self.assertIn("2/3+1 (5p)", fila[3])
+        self.assertEqual(fila[4], "1/2")
+        # Actividad desconocida en AGY se muestra como —/N, nunca como 0/N.
+        snapshot["equipos"][0]["antigravity"]["actividad"] = False
+        fila2 = self.c.rows_for(snapshot)[0]
+        self.assertEqual(fila2[4], "—/2")
 
 
 if __name__ == "__main__":

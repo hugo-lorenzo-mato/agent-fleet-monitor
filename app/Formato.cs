@@ -23,6 +23,7 @@ internal static class Formato
     public static readonly Color Tenue = ColorTranslator.FromHtml("#9AA6B2");
     public static readonly Color Claude = ColorTranslator.FromHtml("#F0B37E");
     public static readonly Color Codex = ColorTranslator.FromHtml("#A5D6FF");
+    public static readonly Color Antigravity = ColorTranslator.FromHtml("#C4A5FF");
     public static readonly Color Verde = ColorTranslator.FromHtml("#3FB950");
     public static readonly Color Amarillo = ColorTranslator.FromHtml("#E3B341");
     public static readonly Color Naranja = ColorTranslator.FromHtml("#F0883E");
@@ -34,12 +35,12 @@ internal static class Formato
     {
         ColorTranslator.FromHtml("#E8EEF6"), ColorTranslator.FromHtml("#DCE4F0"), ColorTranslator.FromHtml("#C3CFDF"),
         ColorTranslator.FromHtml("#0F172A"), ColorTranslator.FromHtml("#4B5563"), ColorTranslator.FromHtml("#9A4A12"),
-        ColorTranslator.FromHtml("#0969DA"),
+        ColorTranslator.FromHtml("#0969DA"), ColorTranslator.FromHtml("#6F42C1"),
     };
     static readonly Color[] BarraOscuraCols =
     {
         ColorTranslator.FromHtml("#1C2028"), ColorTranslator.FromHtml("#252B36"), ColorTranslator.FromHtml("#333C4A"),
-        ColorTranslator.FromHtml("#F0F4F8"), Tenue, Claude, Codex,
+        ColorTranslator.FromHtml("#F0F4F8"), Tenue, Claude, Codex, Antigravity,
     };
     static readonly Color[] PctClaro =
     {
@@ -76,6 +77,7 @@ internal static class Formato
     public static Color BarraTenue(bool clara) => (clara ? BarraClaraCols : BarraOscuraCols)[4];
     public static Color BarraClaude(bool clara) => (clara ? BarraClaraCols : BarraOscuraCols)[5];
     public static Color BarraCodex(bool clara) => (clara ? BarraClaraCols : BarraOscuraCols)[6];
+    public static Color BarraAntigravity(bool clara) => (clara ? BarraClaraCols : BarraOscuraCols)[7];
     public static Color BarraPorPct(double pct, bool clara)
     {
         double p = Math.Round(pct);

@@ -70,8 +70,8 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 | | |
 |---|---|
 | **Cuotas por equipo** | Porcentaje **usado** (0–100 %) tanto en Claude como en Codex, con etiqueta explícita (`usado` / `% usado`), barras horizontales alineadas por ventana (`5h`, `7d` y límites por modelo), cuánto **queda** libre junto al reinicio y tooltips con plan y detalle. Los límites por modelo (p. ej. Fable) no tapan la cuota general en la barra ni en el icono. Las cuentas compartidas entre equipos se fusionan y se indica «también en X». |
-| **Sesiones y subagentes** | `×N` sesiones abiertas (en blanco si alguna trabaja) y `+N` subagentes trabajando. Un subagente en espera no cuenta. |
-| **Sesiones olvidadas** | Sesiones de Claude o Codex que llevan más de 24 h en espera y sin actividad: «1 olvidada · 2 d» junto a las sesiones y un aviso Info. |
+| **Sesiones, procesos y Antigravity (AGY)** | Indicador global de flota (`N trab. · Mp` / `Nt`) en la barra, la tira y la cabecera de la ficha; recuento discreto `Np` junto al nombre de cada equipo; desglose por servicio entre sesiones interactivas, workers no interactivos (`claude -p`, `codex exec`, `agy -p`), `+N` subagentes trabajando y procesos totales; soporte nativo de Antigravity CLI (`Antigravity` en la ficha, `AGY` en la barra y vistas compactas). |
+| **Sesiones olvidadas** | Sesiones de Claude, Codex o Antigravity que llevan más de 24 h en espera y sin actividad: «1 olvidada · 2 d» junto a las sesiones y un aviso Info. |
 | **Previsión de la cuota** | Con el historial de lecturas de la propia aplicación estima el ritmo de la ventana semanal de cada cuenta. Si a ese ritmo se agota antes del reinicio, la ficha lo dice junto al reinicio: «a este ritmo, se agota jue 18:00». |
 | **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Temperatura del procesador y del disco solo donde la fuente es fiable (ver [Temperaturas](#temperaturas)). Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, CPU ≥ 90 °C en dos lecturas seguidas, disco ≥ 60 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. La ficha dibuja una mini-gráfica de CPU y RAM de las últimas 2 h. |
 | **Tailscale (opcional)** | Conectado o no, conexión directa o por relé, nodo de salida y última vez visto. |
@@ -342,7 +342,8 @@ Un aviso silenciado (1 h, 8 h o 24 h) no cuenta en la barra, la tira, la insigni
 | Sesiones de Claude | `~/.claude/sessions/<pid>.json`, validadas contra `/proc` para descartar procesos muertos. |
 | Subagentes de Claude | `~/.claude/projects/*/<sesión>/subagents/`: trabajando = sin terminar y con actividad en los últimos 30 min. |
 | Cuenta y cuota de Codex | El correo y el plan de `~/.codex/auth.json` (sin copiar el token) y `rate_limits` del último `rollout-*.jsonl`. |
-| Sesiones y subagentes de Codex | Procesos `codex`; trabajando = su último turno empezó y no ha terminado. |
+| Sesiones y subagentes de Codex | Procesos `codex` mediante `/proc/<pid>/comm` y `cmdline` delimitado por NUL (excluye `app-server` y `codex-linux-sandbox` de sesiones, pero registra procesos totales y workers `exec`); trabajando = descriptores de rollout abiertos en `/proc/<pid>/fd` cuyo último turno empezó y no ha terminado. |
+| Sesiones de Antigravity (AGY) | Procesos `agy` mediante `/proc/<pid>/fd` (`presence/*.lock` y `conversations/*.db*`) cruzados en solo lectura con `~/.gemini/antigravity-cli/conversation_summaries.db` (no lee títulos ni contenido de conversaciones y no crea ficheros `-wal`/`-shm`). |
 | Recursos | Contadores CIM de Windows (independientes del idioma) y `nvidia-smi`. |
 | Temperaturas | CPU: sensor de la BIOS de HP, interfaz ATKACPI de ASUS o la zona ACPI de `temp_zona`. Disco: SMART del disco de `C:`. |
 | Red | `tailscale.exe status --json`, si está instalado. Sin él, un equipo cuenta como conectado si ha respondido en esta lectura. |

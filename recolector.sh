@@ -305,6 +305,7 @@ fi
           midiendo: (if .fresco then .ubuntu.midiendo else null end),
           pendientes: (.ubuntu.pendientes // null),
           sesiones: (.ubuntu.sesiones // null),
+          antigravity: (.ubuntu.antigravity // null),
           claude: (if (.ubuntu.claude.email | correo) == null then null else
                    {email: .ubuntu.claude.email, plan: .ubuntu.claude.plan} + ($CL[.ubuntu.claude.email | correo] // {}) end),
           codex:  (if (.ubuntu.codex.email | correo) != null then
