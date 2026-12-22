@@ -321,6 +321,26 @@ public class AvisosPruebas
     }
 
     [Fact]
+    public void RespaldoWslSinPowerShell_NoEsSshFallandoYEmiteInfo()
+    {
+        var q = new Equipo
+        {
+            Nombre = "Asus", Acceso = "ssh", SshAlias = "asus", Sonda = "fallo",
+            Tailscale = new Tailscale { Online = true },
+            Recursos = null, LecturaActual = true, Lectura = Ahora - 5,
+            Claude = new CuentaClaude { Email = "c@example.com", Semanal = V(10, 60) },
+            Sesiones = new Sesiones { Codex = 12, CodexActivas = 12 },
+        };
+        Assert.False(q.SshFallando);
+        Assert.True(Analisis.EsEquipoConAgentes(q));
+        var e = Flota(q);
+        Assert.NotNull(Analisis.SesionesVivas(q, e, Ahora));
+        var r = Evaluar(e);
+        Assert.Empty(r.Activos);
+        Assert.Contains(r.Informativos, a => a.Clave == "datos|Asus|win" && a.Titulo == "Windows sin respuesta");
+    }
+
+    [Fact]
     public void DatosGlobalesViejos_SonInfo()
     {
         var e = Flota(ConRecursos("Q"));

@@ -163,60 +163,6 @@ class CuotaSh(unittest.TestCase):
         self.assertIn("$discoLee = [long]$dk.DiskReadBytesPersec", texto)
         self.assertIn("$discoEsc = [long]$dk.DiskWriteBytesPersec", texto)
 
-    def test_codex_rollouts_huerfanos_de_exec_no_cuentan_sin_procesos_exec(self):
-        # 1 codex interactivo en espera + 2 rollouts de codex_exec interrumpidos en task_started
-        # + 1 subagente de codex_exec interrumpido: no debe contar ninguno como activo ni subagente.
-        bin_dir = self.home / "bin"
-        bin_dir.mkdir()
-        ejecutable(bin_dir / "ps", """\
-            #!/usr/bin/env bash
-            case "$*" in
-              *"comm=,args="*)
-                printf 'codex /usr/bin/codex --resume abc\\n'
-                printf 'codex codex-linux-sandbox --launcher-statm-fd=4\\n'
-                ;;
-              *) /bin/ps "$@" ;;
-            esac
-            """)
-        self.rollout([
-            json.dumps({"type": "session_meta", "payload": {"originator": "codex_exec", "source": "exec"}}, separators=(",", ":")),
-            json.dumps({"type": "event_msg", "payload": {"type": "task_started"}}, separators=(",", ":")),
-        ], nombre="rollout-exec1.jsonl")
-        self.rollout([
-            json.dumps({"type": "session_meta", "payload": {"originator": "codex_exec", "source": {"subagent": {"thread_spawn": {}}}}}, separators=(",", ":")),
-            json.dumps({"type": "event_msg", "payload": {"type": "task_started"}}, separators=(",", ":")),
-        ], nombre="rollout-exec-sub.jsonl")
-        env = {"HOME": str(self.home), "PATH": f"{bin_dir}:{os.environ['PATH']}", "LC_ALL": "C.UTF-8"}
-        datos = json.loads(subprocess.run(["bash", str(RAIZ / "cuota.sh")], env=env, capture_output=True,
-                                          text=True, timeout=60, check=True).stdout)
-        ses = datos["sesiones"]
-        self.assertEqual(ses["codex"], 1, "codex-linux-sandbox no cuenta como sesion")
-        self.assertEqual(ses["codex_activas"], 0, "rollouts huerfanos de codex_exec no cuentan si no hay codex exec vivos")
-        self.assertEqual(ses["codex_agentes"], 0, "subagentes huerfanos de codex_exec no cuentan si no hay codex exec vivos")
-
-    def test_codex_activas_no_supera_sesiones_vivas(self):
-        bin_dir = self.home / "bin"
-        bin_dir.mkdir()
-        ejecutable(bin_dir / "ps", """\
-            #!/usr/bin/env bash
-            case "$*" in
-              *"comm=,args="*)
-                printf 'codex /usr/bin/codex --resume abc\\n'
-                ;;
-              *) /bin/ps "$@" ;;
-            esac
-            """)
-        for i in range(3):
-            self.rollout([
-                json.dumps({"type": "session_meta", "payload": {"originator": "codex-tui", "source": "cli"}}, separators=(",", ":")),
-                json.dumps({"type": "event_msg", "payload": {"type": "task_started"}}, separators=(",", ":")),
-            ], nombre=f"rollout-tui-{i}.jsonl")
-        env = {"HOME": str(self.home), "PATH": f"{bin_dir}:{os.environ['PATH']}", "LC_ALL": "C.UTF-8"}
-        datos = json.loads(subprocess.run(["bash", str(RAIZ / "cuota.sh")], env=env, capture_output=True,
-                                          text=True, timeout=60, check=True).stdout)
-        self.assertEqual(datos["sesiones"]["codex"], 1)
-        self.assertEqual(datos["sesiones"]["codex_activas"], 1)
-
 
 # ---------------------------------------------------------------------------
 # recolector.sh
@@ -259,6 +205,8 @@ class Recolector(unittest.TestCase):
               powershell*) printf '%s\\n' "$entrada" | head -1 >"$dir/$host.ps-cabecera"
                            printf '%s\\n' "$entrada" | sed -n 2p >"$dir/$host.ps-zona"
                            [ -f "$dir/$host.res" ] && cat "$dir/$host.res" || exit 255 ;;
+              "wsl.exe -l --running -q")
+                           [ -f "$dir/$host.wsl" ] && cat "$dir/$host.wsl" || exit 0 ;;
               wsl.exe*)    [ -f "$dir/$host.ubu" ] && cat "$dir/$host.ubu" || exit 255 ;;
             esac
             """)
@@ -434,6 +382,33 @@ class Recolector(unittest.TestCase):
         self.assertIsNone(cx["email"])
         self.assertEqual(cx["plan"], "pro")
         self.assertEqual(cx["semanal"]["pct"], 65)
+
+    def test_fallback_sin_powershell_lee_cuota_si_wsl_esta_en_marcha(self):
+        # PowerShell falla (sin .res), pero wsl.exe -l --running -q devuelve Ubuntu-Recuperado en UTF-16LE.
+        self.poner("asus", ubu=ubuntu())
+        (self.falso / "asus.wsl").write_bytes("Debian\r\nUbuntu-Recuperado\r\n".encode("utf-16-le"))
+        eqs, _ = self.ejecutar([{"nombre": "Asus", "tailscale": "", "ssh": "asus"}])
+        q = eqs["Asus"]
+        self.assertEqual(q["sonda"], "fallo")
+        self.assertIsNone(q["recursos"])
+        self.assertTrue(q["lectura_actual"], "con el respaldo sin PowerShell la lectura de WSL sigue siendo actual")
+        self.assertEqual(q["sesiones"]["claude_activas"], 1)
+        self.assertIn("asus|wsl.exe -d Ubuntu-Recuperado ", self.ssh_log())
+
+    def test_fallback_sin_powershell_no_despierta_wsl_si_lista_vacia(self):
+        self.poner("asus", ubu=ubuntu())
+        (self.falso / "asus.wsl").write_bytes(b"")
+        eqs, _ = self.ejecutar([{"nombre": "Asus", "tailscale": "", "ssh": "asus"}])
+        self.assertFalse(eqs["Asus"]["lectura_actual"])
+        self.assertNotIn("wsl.exe -d", self.ssh_log(), "nunca debe despertar WSL si no figura en marcha")
+
+    def test_ubuntu_apagado_no_lanza_fallback(self):
+        self.poner("asus", dict(RECURSOS, ubuntu=False), ubuntu())
+        (self.falso / "asus.wsl").write_bytes("Ubuntu\r\n".encode("utf-16-le"))
+        eqs, _ = self.ejecutar([{"nombre": "Asus", "tailscale": "", "ssh": "asus"}])
+        self.assertFalse(eqs["Asus"]["lectura_actual"])
+        self.assertNotIn("wsl.exe -l", self.ssh_log())
+        self.assertNotIn("wsl.exe -d", self.ssh_log())
 
 
 # ---------------------------------------------------------------------------

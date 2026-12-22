@@ -81,15 +81,46 @@ class SesionesOlvidadas(CuotaBase):
         self.assertEqual(ses["claude_olvidadas"], 0)
         self.assertEqual(ses["claude_olvidada_s"], 0)
 
-    def ps_falso(self, pid, etimes):
+    def test_claude_shell_reciente_es_activa_y_olvidada_no(self):
+        p_rec, p_olv, p_wait = self.proceso(), self.proceso(), self.proceso()
+        time.sleep(2.2)
+        self.sesion_claude(p_rec.pid, "shell", hace_estado=0, hace_transcripcion=0, sid="s_rec")
+        self.sesion_claude(p_olv.pid, "shell", hace_estado=7200, hace_transcripcion=7200, sid="s_olv")
+        self.sesion_claude(p_wait.pid, "waiting", hace_estado=0, hace_transcripcion=0, sid="s_wait")
+        ses = self.ejecutar(PANEL_OLVIDO_S="1")["sesiones"]
+        self.assertEqual(ses["claude"], 3)
+        self.assertEqual(ses["claude_activas"], 1, "solo la sesion shell reciente cuenta como activa")
+        self.assertEqual(ses["claude_olvidadas"], 1, "la sesion shell sin actividad se marca olvidada")
+
+    def proc_falso(self, *entradas):
+        """Crea un /proc simulado con procesos codex y un ps falso para etimes."""
+        proc_dir = self.home / "proc-falso"
+        if proc_dir.exists():
+            shutil.rmtree(proc_dir)
+        proc_dir.mkdir()
+        casos = []
+        for pid, etimes, cwd, argv in entradas:
+            d = proc_dir / str(pid)
+            (d / "fd").mkdir(parents=True)
+            (d / "comm").write_text("codex\n")
+            (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+            (d / "cwd").symlink_to(cwd)
+            casos.append(f"  {pid}) echo {etimes} ;;")
+        cuerpo = "\n".join(casos)
         ejecutable(self.bin / "ps", f"""\
             #!/usr/bin/env bash
-            case "$*" in
-              *etimes=,comm=*) echo "{pid} {etimes} codex /opt/codex --yolo" ;;
-              *comm=,args=*) echo "codex /opt/codex --yolo" ;;
-              *) exec /bin/ps "$@" ;;
-            esac
+            if [ "$1" = "-o" ] && [ "$2" = "etimes=" ] && [ "$3" = "-p" ]; then
+              case "$4" in
+            {cuerpo}
+              esac
+              exit 0
+            fi
+            exec /bin/ps "$@"
             """)
+        return str(proc_dir)
+
+    def ps_falso(self, pid, etimes, cwd):
+        return self.proc_falso((pid, etimes, cwd, ["/opt/codex", "--yolo"]))
 
     def rollout(self, carpeta, hace_creado, hace_modificado, origen="codex-tui", con_marca=True):
         creado = dt.datetime.fromtimestamp(time.time() - hace_creado)
@@ -109,64 +140,51 @@ class SesionesOlvidadas(CuotaBase):
     def test_codex_interactivo_sin_actividad_un_dia_esta_olvidado(self):
         carpeta = self.home / "trabajo"
         carpeta.mkdir()
-        p = self.proceso(cwd=carpeta)
-        self.ps_falso(p.pid, 200000)
+        proc_dir = self.ps_falso(9001, 200000, carpeta)
         self.rollout(carpeta, hace_creado=150000, hace_modificado=100000)
-        ses = self.ejecutar()["sesiones"]
+        ses = self.ejecutar(PANEL_PROC=proc_dir)["sesiones"]
         self.assertEqual(ses["codex_olvidadas"], 1)
         self.assertAlmostEqual(ses["codex_olvidada_s"], 100000, delta=120)
 
     def test_codex_sin_marca_en_la_cabecera_usa_la_hora_del_nombre(self):
         carpeta = self.home / "trabajo"
         carpeta.mkdir()
-        p = self.proceso(cwd=carpeta)
-        self.ps_falso(p.pid, 200000)
+        proc_dir = self.ps_falso(9002, 200000, carpeta)
         self.rollout(carpeta, hace_creado=150000, hace_modificado=100000, con_marca=False)
-        self.assertEqual(self.ejecutar()["sesiones"]["codex_olvidadas"], 1)
+        self.assertEqual(self.ejecutar(PANEL_PROC=proc_dir)["sesiones"]["codex_olvidadas"], 1)
 
     def test_rollout_de_un_proceso_mas_nuevo_no_cuenta_para_el_viejo(self):
         carpeta = self.home / "trabajo"
         carpeta.mkdir()
-        viejo, nuevo = self.proceso(cwd=carpeta), self.proceso(cwd=carpeta)
-        ejecutable(self.bin / "ps", f"""\
-            #!/usr/bin/env bash
-            case "$*" in
-              *etimes=,comm=*) printf '%s\\n' "{viejo.pid} 200000 codex /opt/codex" "{nuevo.pid} 3600 codex /opt/codex" ;;
-              *comm=,args=*) printf '%s\\n' "codex /opt/codex" "codex /opt/codex" ;;
-              *) exec /bin/ps "$@" ;;
-            esac
-            """)
+        proc_dir = self.proc_falso(
+            (9003, 200000, carpeta, ["/opt/codex"]),
+            (9004, 3600, carpeta, ["/opt/codex"]),
+        )
         self.rollout(carpeta, hace_creado=150000, hace_modificado=100000)   # del viejo, quieto
         self.rollout(carpeta, hace_creado=1800, hace_modificado=30)          # del nuevo, activo
-        ses = self.ejecutar()["sesiones"]
+        ses = self.ejecutar(PANEL_PROC=proc_dir)["sesiones"]
         self.assertEqual(ses["codex_olvidadas"], 1)
         self.assertAlmostEqual(ses["codex_olvidada_s"], 100000, delta=120)
 
     def test_codex_con_rollout_reciente_o_ajeno_no_se_marca_por_error(self):
         carpeta = self.home / "trabajo"
         carpeta.mkdir()
-        p = self.proceso(cwd=carpeta)
-        self.ps_falso(p.pid, 200000)
+        proc_dir = self.ps_falso(9005, 200000, carpeta)
         self.rollout(carpeta, hace_creado=150000, hace_modificado=60)
-        ses = self.ejecutar()["sesiones"]
+        ses = self.ejecutar(PANEL_PROC=proc_dir)["sesiones"]
         self.assertEqual(ses["codex_olvidadas"], 0)
 
     def test_codex_procesos_casi_simultaneos_no_se_marcan(self):
         carpeta = self.home / "trabajo"
         carpeta.mkdir()
-        a, b = self.proceso(cwd=carpeta), self.proceso(cwd=carpeta)
-        ejecutable(self.bin / "ps", f"""\
-            #!/usr/bin/env bash
-            case "$*" in
-              *etimes=,comm=*) printf '%s\\n' "{a.pid} 200060 codex /opt/codex" "{b.pid} 200000 codex /opt/codex" ;;
-              *comm=,args=*) printf '%s\\n' "codex /opt/codex" "codex /opt/codex" ;;
-              *) exec /bin/ps "$@" ;;
-            esac
-            """)
+        proc_dir = self.proc_falso(
+            (9006, 200060, carpeta, ["/opt/codex"]),
+            (9007, 200000, carpeta, ["/opt/codex"]),
+        )
         # Cada uno crea su rollout al arrancar; los dos siguen activos.
         self.rollout(carpeta, hace_creado=200050, hace_modificado=20)
         self.rollout(carpeta, hace_creado=199990, hace_modificado=25)
-        self.assertEqual(self.ejecutar()["sesiones"]["codex_olvidadas"], 0)
+        self.assertEqual(self.ejecutar(PANEL_PROC=proc_dir)["sesiones"]["codex_olvidadas"], 0)
 
     def test_claude_status_updated_at_como_texto_no_quita_la_sesion(self):
         p = self.proceso()
@@ -181,11 +199,14 @@ class SesionesOlvidadas(CuotaBase):
     def test_codex_exec_no_cuenta_como_actividad_de_la_interfaz(self):
         carpeta = self.home / "trabajo"
         carpeta.mkdir()
-        p = self.proceso(cwd=carpeta)
-        self.ps_falso(p.pid, 200000)
+        proc_dir = self.proc_falso(
+            (9008, 200000, carpeta, ["/opt/codex", "--yolo"]),
+            (9009, 200000, carpeta, ["codex-linux-sandbox", "--launcher-statm-fd=4"]),
+            (9010, 200000, carpeta, ["/opt/codex", "exec", "tarea"]),
+        )
         self.rollout(carpeta, hace_creado=150000, hace_modificado=100000)
         self.rollout(carpeta, hace_creado=30, hace_modificado=10, origen="codex_exec")
-        self.assertEqual(self.ejecutar()["sesiones"]["codex_olvidadas"], 1)
+        self.assertEqual(self.ejecutar(PANEL_PROC=proc_dir)["sesiones"]["codex_olvidadas"], 1)
 
 
 class MidiendoPendientesTmux(CuotaBase):

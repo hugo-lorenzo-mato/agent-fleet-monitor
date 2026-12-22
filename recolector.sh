@@ -144,10 +144,22 @@ sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes> <z
   else
     script_ps "$distro" "$zona" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "powershell -NoProfile -NonInteractive -EncodedCommand $PS_BOOT" 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
-    if objeto_valido "$f.res" && [ "$(jq -r '.ubuntu' "$f.res" 2>/dev/null)" = "true" ]; then
-      # La sonda dice que distro esta en marcha (puede ser una variante de la configurada).
-      local activa; activa=$(jq -r '.distro_activa // empty' "$f.res" 2>/dev/null); activa=${activa//[^A-Za-z0-9._-]/}
-      script_cuota "$mide" "$pend" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "wsl.exe -d ${activa:-$distro} --exec bash -s -- $consulta" 2>/dev/null \
+    local activa=""
+    if objeto_valido "$f.res"; then
+      if [ "$(jq -r '.ubuntu' "$f.res" 2>/dev/null)" = "true" ]; then
+        # La sonda dice que distro esta en marcha (puede ser una variante de la configurada).
+        activa=$(jq -r '.distro_activa // empty' "$f.res" 2>/dev/null)
+        [ -n "$activa" ] || activa=$distro
+      fi
+    else
+      # PowerShell fallo o agoto el tiempo: consultamos por SSH sin PowerShell si WSL ya esta
+      # en marcha (wsl.exe -l --running -q nunca despierta una distro parada).
+      activa=$(timeout "$(restante 6)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" 'wsl.exe -l --running -q' </dev/null 2>/dev/null \
+        | tr -d '\0\r' | awk -v d="$distro" '$0 == d { e = $0 } index($0, d) == 1 && !p { p = $0 } END { print e ? e : p }')
+    fi
+    activa=${activa//[^A-Za-z0-9._-]/}
+    if [ -n "$activa" ]; then
+      script_cuota "$mide" "$pend" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "wsl.exe -d $activa --exec bash -s -- $consulta" 2>/dev/null \
         | tr -d '\r' | grep '^{' | tail -1 >"$f.ubu"
     fi
   fi

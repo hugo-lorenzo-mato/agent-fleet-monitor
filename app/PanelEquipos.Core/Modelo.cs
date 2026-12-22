@@ -55,8 +55,8 @@ public sealed class Equipo
     /// Midiendo segun la lectura de AHORA (una lectura en cache no cuenta).
     [JsonIgnore] public bool MidiendoAhora => Midiendo == true && LecturaActual == true;
     [JsonIgnore] public int SesionesTmux => Tmux?.Ubuntu ?? 0;
-    /// La sonda de Windows por SSH no respondio aunque Tailscale lo ve en linea.
-    [JsonIgnore] public bool SshFallando => Acceso == "ssh" && Recursos == null && Tailscale?.Online == true && Sonda != "omitida";
+    /// La sonda de Windows por SSH no respondio y tampoco hubo lectura de WSL aunque Tailscale lo ve en linea.
+    [JsonIgnore] public bool SshFallando => Acceso == "ssh" && Recursos == null && LecturaActual != true && Tailscale?.Online == true && Sonda != "omitida";
 }
 
 public sealed class Tailscale

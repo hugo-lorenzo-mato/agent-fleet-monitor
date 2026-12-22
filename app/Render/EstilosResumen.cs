@@ -67,7 +67,7 @@ internal static class SeleccionResumen
             {
                 bool conProblema = q.SshFallando
                     || (c.Contenido.Recursos != ModoRecursos.Nunca
-                        && c.Avisos.DeEquipo(q.Nombre).Any(a => a.Categoria is CategoriaAviso.Recursos or CategoriaAviso.Conexion));
+                        && c.Avisos.DeEquipo(q.Nombre).Any(a => a.Categoria == CategoriaAviso.Recursos));
                 if (!(c.Contenido.SinAgentes || (online && conProblema))) continue;
                 if (!online && q.Acceso == "sin acceso" && q.Tailscale is null) continue;
             }
