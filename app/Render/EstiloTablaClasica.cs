@@ -15,12 +15,14 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
         int hN = fN.Height, hV = fV.Height;
         l.FondoTexto = p.Fondo;
 
+        var eqs = SeleccionResumen.Equipos(c);
         var filas = new List<(string id, string et, Color col)>();
         if (cn.Claude) filas.Add(("claude", "Claude", p.Claude));
         if (cn.Codex) filas.Add(("codex", "Codex", p.Codex));
+        if (cn.Antigravity && eqs.Any(it => it.Q.TieneAntigravity || it.AgyTotal > 0))
+            filas.Add(("agy", "AGY", p.Antigravity));
         if (cn.Recursos != ModoRecursos.Nunca || filas.Count == 0) filas.Add(("sistema", "Sistema", p.Tenue));
 
-        var eqs = SeleccionResumen.Equipos(c);
         if (eqs.Count == 0)
         {
             string t = c.Datos is null ? (c.Error != null ? "Sin datos" : "Leyendo…") : "Sin equipos con agentes";
@@ -63,6 +65,17 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
                         cifras.Add(Cifra(it.Cx, cn, fV));
                         insignias.Add(Insignias(cn, ses?.Codex ?? 0, ses?.CodexActivas ?? 0, ses?.CodexAgentes ?? 0, colSvc));
                         break;
+                    case "agy":
+                    {
+                        bool tiene = q.TieneAntigravity || (ses?.Agy ?? 0) > 0;
+                        string tAgy = !tiene || ses is null ? "—" : $"{ses.AgyActivas}/{ses.Agy}";
+                        Color cAgy = !tiene || ses is null ? Formato.Gris : ses.AgyActivas > 0 ? p.Antigravity : p.Tenue;
+                        cifras.Add((tAgy, cAgy, fV));
+                        var ins = new List<(string t, Color col)>();
+                        if (cn.Subagentes && (ses?.AgyAgentes ?? 0) > 0) ins.Add(($"+{ses!.AgyAgentes}", colSvc));
+                        insignias.Add(ins);
+                        break;
+                    }
                     default:
                         cifras.Add(Sistema(it, p, fN));
                         insignias.Add(new());
@@ -78,13 +91,16 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
                 wIns = Math.Max(wIns, insignias[k].Count == 0 ? 0 : sep + insignias[k].Sum(z => l.Ancho(z.t, fB)));
             }
             string nombre = Formato.Corto(q.Nombre, 14);
-            // «midiendo» discreto delante del nombre (la columna se alinea a la derecha).
+            // «midiendo» y procesos discretos delante del nombre (la columna se alinea a la derecha).
+            string proc = cn.Sesiones && it.Online && it.Procesos > 0 ? $" · {it.Procesos}p" : "";
             string mide = it.Midiendo ? "midiendo · " : "";
-            int w = Math.Max(Math.Max(wCifra + wIns, wSis), l.Ancho(mide, fN) + l.Ancho(nombre, fN));
+            int w = Math.Max(Math.Max(wCifra + wIns, wSis), l.Ancho(mide, fN) + l.Ancho(nombre, fN) + l.Ancho(proc, fN));
 
             Color colNombre = !it.Online ? Formato.Gris : it.Sev >= Severidad.Atencion ? p.Sev(it.Sev) : p.Tenue;
-            l.Texto(nombre, fN, colNombre, x + w, padY, derecha: true);
-            if (mide.Length > 0) l.Texto(mide, fN, Formato.Gris, x + w - l.Ancho(nombre, fN), padY, derecha: true);
+            int wProc = l.Ancho(proc, fN);
+            if (proc.Length > 0) l.Texto(proc, fN, Formato.Gris, x + w, padY, derecha: true);
+            l.Texto(nombre, fN, colNombre, x + w - wProc, padY, derecha: true);
+            if (mide.Length > 0) l.Texto(mide, fN, Formato.Gris, x + w - wProc - l.Ancho(nombre, fN), padY, derecha: true);
             int xCifra = x + w - wIns;   // cifras alineadas; contadores a su derecha
             for (int k = 0; k < filas.Count; k++)
             {
@@ -106,8 +122,11 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
             x += w + hueco;
         }
 
-        // Columna final: avisos y antigüedad de los datos.
+        // Columna final: actividad de flota, avisos y antigüedad de los datos.
         var finales = new List<(string t, Color col)>();
+        var flota = SeleccionResumen.ResumenFlota(eqs);
+        if (cn.Sesiones && SeleccionResumen.TextoFlota(flota.activas, flota.agentes, flota.procesos, compacto: false) is string tf)
+            finales.Add((tf, flota.activas > 0 ? p.Verde : p.Tenue));
         if (c.Avisos.Cuenta > 0) finales.Add(($"⚠ {PanelEquipos.Texto.Plural(c.Avisos.Cuenta, "aviso", "avisos")}", p.Sev(c.Avisos.Maxima)));
         if (SeleccionResumen.MarcaAntiguedad(c) is string viejo) finales.Add((viejo, p.Ambar));
         if (c.Error != null && c.Datos != null) finales.Add(("sin conexión", Formato.Rojo));

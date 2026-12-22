@@ -60,6 +60,8 @@ public sealed class Contenido
     public PresetContenido Preset { get; set; } = PresetContenido.Agentes;
     public bool Claude { get; set; } = true;
     public bool Codex { get; set; } = true;
+    /// Sesiones y procesos de Antigravity (AGY).
+    public bool Antigravity { get; set; } = true;
     /// Ventana de 5 h (si no, solo semanal y limites por modelo).
     public bool Cinco { get; set; } = true;
     /// Sesiones abiertas y cuantas trabajan.
@@ -87,15 +89,15 @@ public sealed class Contenido
         switch (p)
         {
             case PresetContenido.SoloCuotas:
-                (Claude, Codex, Cinco, Sesiones, Subagentes) = (true, true, true, false, false);
+                (Claude, Codex, Antigravity, Cinco, Sesiones, Subagentes) = (true, true, false, true, false, false);
                 (Recursos, SinAgentes, Desconectados, DatosAntiguos, CuentaAtras) = (ModoRecursos.Nunca, false, false, ModoAntiguos.Atenuar, false);
                 break;
             case PresetContenido.Agentes:
-                (Claude, Codex, Cinco, Sesiones, Subagentes) = (true, true, true, true, true);
+                (Claude, Codex, Antigravity, Cinco, Sesiones, Subagentes) = (true, true, true, true, true, true);
                 (Recursos, SinAgentes, Desconectados, DatosAntiguos, CuentaAtras) = (ModoRecursos.SoloProblemas, false, true, ModoAntiguos.Atenuar, true);
                 break;
             case PresetContenido.Completo:
-                (Claude, Codex, Cinco, Sesiones, Subagentes) = (true, true, true, true, true);
+                (Claude, Codex, Antigravity, Cinco, Sesiones, Subagentes) = (true, true, true, true, true, true);
                 (Recursos, SinAgentes, Desconectados, DatosAntiguos, CuentaAtras) = (ModoRecursos.Siempre, true, true, ModoAntiguos.MostrarEdad, true);
                 break;
         }
@@ -110,7 +112,7 @@ public sealed class Contenido
     }
 
     bool Iguales(Contenido o) =>
-        Claude == o.Claude && Codex == o.Codex && Cinco == o.Cinco && Sesiones == o.Sesiones && Subagentes == o.Subagentes
+        Claude == o.Claude && Codex == o.Codex && Antigravity == o.Antigravity && Cinco == o.Cinco && Sesiones == o.Sesiones && Subagentes == o.Subagentes
         && Recursos == o.Recursos && SinAgentes == o.SinAgentes && Desconectados == o.Desconectados
         && DatosAntiguos == o.DatosAntiguos && CuentaAtras == o.CuentaAtras;
 }
@@ -244,7 +246,14 @@ public static class AlmacenAjustes
         if (nodo is not JsonObject o) return new Ajustes().Normalizar();
         int version = o["Version"] is JsonValue v && v.TryGetValue(out int n) ? n : 1;
         if (version >= 2)
-            return (o.Deserialize<Ajustes>(Ajustes.OpcionesJson) ?? new Ajustes()).Normalizar();
+        {
+            var a2 = o.Deserialize<Ajustes>(Ajustes.OpcionesJson) ?? new Ajustes();
+            // Compatibilidad con ajustes v2 anteriores sin la casilla Antigravity:
+            // si el usuario tenía SoloCuotas, se mantiene SoloCuotas.
+            if (o["Contenido"] is JsonObject co && co["Antigravity"] is null && a2.Contenido.Preset == PresetContenido.SoloCuotas)
+                a2.Contenido.Antigravity = false;
+            return a2.Normalizar();
+        }
 
         // --- Version 1 (plana) ---
         var a = new Ajustes();

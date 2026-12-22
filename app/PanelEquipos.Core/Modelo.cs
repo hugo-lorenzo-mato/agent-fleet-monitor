@@ -42,6 +42,7 @@ public sealed class Equipo
     [JsonPropertyName("lectura")] public long? Lectura { get; set; }
     [JsonPropertyName("lectura_actual")] public bool? LecturaActual { get; set; }
     [JsonPropertyName("sesiones")] public Sesiones? Sesiones { get; set; }
+    [JsonPropertyName("antigravity"), JsonConverter(typeof(ObjetoTolerante<CuentaAntigravity>))] public CuentaAntigravity? Antigravity { get; set; }
     [JsonPropertyName("claude")] public CuentaClaude? Claude { get; set; }
     [JsonPropertyName("codex")] public CuentaCodex? Codex { get; set; }
     /// <summary>Sesiones de tmux en su Ubuntu (y en un socket alternativo).</summary>
@@ -51,7 +52,8 @@ public sealed class Equipo
     /// <summary>Fichero de pendientes de la mision leido en su Ubuntu (opcional).</summary>
     [JsonPropertyName("pendientes"), JsonConverter(typeof(ObjetoTolerante<FuentePendientes>))] public FuentePendientes? Pendientes { get; set; }
 
-    [JsonIgnore] public bool TieneAgentes => Claude != null || Codex != null;
+    [JsonIgnore] public bool TieneAntigravity => Antigravity?.Instalado == true || (Sesiones?.Agy ?? 0) > 0 || (Sesiones?.AgyProcesos ?? 0) > 0;
+    [JsonIgnore] public bool TieneAgentes => Claude != null || Codex != null || TieneAntigravity;
     /// Midiendo segun la lectura de AHORA (una lectura en cache no cuenta).
     [JsonIgnore] public bool MidiendoAhora => Midiendo == true && LecturaActual == true;
     [JsonIgnore] public int SesionesTmux => Tmux?.Ubuntu ?? 0;
@@ -111,15 +113,36 @@ public sealed class Sesiones
 {
     [JsonPropertyName("claude")] public int Claude { get; set; }
     [JsonPropertyName("codex")] public int Codex { get; set; }
+    [JsonPropertyName("agy")] public int Agy { get; set; }
     [JsonPropertyName("claude_activas")] public int ClaudeActivas { get; set; }
     [JsonPropertyName("claude_agentes")] public int ClaudeAgentes { get; set; }
+    [JsonPropertyName("claude_procesos")] public int ClaudeProcesos { get; set; }
+    [JsonPropertyName("claude_workers")] public int ClaudeWorkers { get; set; }
     [JsonPropertyName("codex_activas")] public int CodexActivas { get; set; }
     [JsonPropertyName("codex_agentes")] public int CodexAgentes { get; set; }
+    [JsonPropertyName("codex_procesos")] public int CodexProcesos { get; set; }
+    [JsonPropertyName("codex_workers")] public int CodexWorkers { get; set; }
+    [JsonPropertyName("agy_activas")] public int AgyActivas { get; set; }
+    [JsonPropertyName("agy_agentes")] public int AgyAgentes { get; set; }
+    [JsonPropertyName("agy_procesos")] public int AgyProcesos { get; set; }
+    [JsonPropertyName("agy_workers")] public int AgyWorkers { get; set; }
     /// <summary>Sesiones en espera sin actividad desde hace mas de 24 h y antiguedad de la mas vieja (s).</summary>
     [JsonPropertyName("claude_olvidadas")] public int ClaudeOlvidadas { get; set; }
     [JsonPropertyName("claude_olvidada_s")] public long ClaudeOlvidadaS { get; set; }
     [JsonPropertyName("codex_olvidadas")] public int CodexOlvidadas { get; set; }
     [JsonPropertyName("codex_olvidada_s")] public long CodexOlvidadaS { get; set; }
+    [JsonPropertyName("agy_olvidadas")] public int AgyOlvidadas { get; set; }
+    [JsonPropertyName("agy_olvidada_s")] public long AgyOlvidadaS { get; set; }
+
+    /// Total de procesos de cada agente (compatible con JSON antiguos sin *_procesos).
+    [JsonIgnore] public int ClaudeProcesosEfectivos => Math.Max(ClaudeProcesos, Claude);
+    [JsonIgnore] public int CodexProcesosEfectivos => Math.Max(CodexProcesos, Codex);
+    [JsonIgnore] public int AgyProcesosEfectivos => Math.Max(AgyProcesos, Agy);
+}
+
+public sealed class CuentaAntigravity
+{
+    [JsonPropertyName("instalado")] public bool Instalado { get; set; }
 }
 
 public sealed class Tmux

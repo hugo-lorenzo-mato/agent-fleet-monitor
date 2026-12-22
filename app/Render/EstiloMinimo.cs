@@ -115,6 +115,12 @@ internal sealed class EstiloMinimo : IEstiloResumen
         if (c.Contenido.Claude) Add("Claude", p.Claude, PiezasBarra.PeorDeFlota(eqs.Select(z => z.Cl)));
         if (c.Contenido.Codex) Add("Codex", p.Codex, PiezasBarra.PeorDeFlota(eqs.Select(z => z.Cx)));
         if (segs.Count > 0) segs.Insert(0, ("Usado · ", fTag, p.Tenue));
+        var flota = SeleccionResumen.ResumenFlota(eqs);
+        if (c.Contenido.Sesiones && SeleccionResumen.TextoFlota(flota.activas, flota.agentes, flota.procesos, compacto: false) is string tf)
+        {
+            if (segs.Count > 0) segs.Add(("  ·  ", fTag, p.Tenue));
+            segs.Add((tf, fTag, flota.activas > 0 ? p.Txt : p.Tenue));
+        }
         if (segs.Count == 0) segs.Add((c.Datos is null ? (c.Error != null ? "Sin datos" : "Leyendo…") : "Sin cuotas", fLbl, p.Tenue));
 
         int pad = l.S(10), d = l.S(7);
@@ -165,6 +171,7 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         l.FondoTexto = p.Fondo;
 
         var eqs = SeleccionResumen.Equipos(c);
+        var flota = SeleccionResumen.ResumenFlota(eqs);
         var med = l.Medidor();
 
         int ChipsAncho(Lienzo lz, int x0)
@@ -177,19 +184,38 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
                 Color ac = p.Sev(c.Avisos.Maxima);
                 x1 += PiezasBarra.Chip(lz, p, $"{c.Avisos.Cuenta}", fNom, ac, ac, x1, capY, capH, punto: true) + gap;
             }
+            if (c.Contenido.Sesiones && SeleccionResumen.TextoFlota(flota.activas, flota.agentes, flota.procesos, compacto: true) is string tf)
+            {
+                bool act = flota.activas > 0 || flota.agentes > 0;
+                x1 += PiezasBarra.Chip(lz, p, tf, fNom, act ? p.Txt : p.Tenue, act ? p.Verde : null, x1, capY, capH, punto: act) + gap;
+            }
             return x1;
         }
 
         // Contenido de cada columna.
+        bool hayAgy = c.Contenido.Antigravity && eqs.Any(it => it.AgyTotal > 0 || (it.Q.TieneAntigravity && it.Cl is null && it.Cx is null));
         var cols = eqs.Select(it => Columna(it, c, p, fVal, fLbl)).ToList();
-        int AnchoCol(Lienzo lz, InfoEquipo it, List<(string t, Font f, Color col)> abajo) =>
-            Math.Max(l.S(9) + lz.Ancho(Formato.Corto(it.Q.Nombre, 12), fNom), abajo.Sum(z => lz.Ancho(z.t, z.f)));
+        string? ProcDe(InfoEquipo it) => c.Contenido.Sesiones && it.Online && it.Procesos > 0 ? $"{it.Procesos}p" : null;
+        int AnchoCol(Lienzo lz, InfoEquipo it, List<(string t, Font f, Color col)> abajo)
+        {
+            int wTop = l.S(9) + lz.Ancho(Formato.Corto(it.Q.Nombre, 12), fNom);
+            if (ProcDe(it) is string pr) wTop += l.S(4) + lz.Ancho(pr, fMicro);
+            return Math.Max(wTop, abajo.Sum(z => lz.Ancho(z.t, z.f)));
+        }
 
-        // Columna de leyenda a la izquierda: «% usado» arriba y «Cl · Cx» abajo.
+        // Columna de leyenda a la izquierda: «% usado» arriba y «Cl · Cx» (+ «AGY») abajo.
         var leyenda = new List<(string t, Color col)>();
         if (c.Contenido.Claude) leyenda.Add(("Cl", p.Claude));
-        if (c.Contenido.Claude && c.Contenido.Codex) leyenda.Add((" · ", p.Tenue));
-        if (c.Contenido.Codex) leyenda.Add(("Cx", p.Codex));
+        if (c.Contenido.Codex)
+        {
+            if (leyenda.Count > 0) leyenda.Add((" · ", p.Tenue));
+            leyenda.Add(("Cx", p.Codex));
+        }
+        if (hayAgy)
+        {
+            if (leyenda.Count > 0) leyenda.Add((" · ", p.Tenue));
+            leyenda.Add(("AGY", p.Antigravity));
+        }
         const string titLey = "% usado";
         int wLey = Math.Max(med.Ancho(titLey, fMicro), leyenda.Sum(z => med.Ancho(z.t, fLbl))) + l.S(2);
 
@@ -240,7 +266,10 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
             Color dot = !it.Online ? Formato.Gris : prob ? p.Sev(it.Sev) : p.Verde;
             Color colNom = !it.Online ? p.Tenue : (it.Problema != null ? p.Sev(it.Sev) : p.Txt);
             l.Punto(dot, xc, yMidTop - d / 2, d);
-            l.Texto(Formato.Corto(it.Q.Nombre, 12), fNom, colNom, xc + l.S(9), l.YEnBase(fNom, yBaseTop));
+            string nomC = Formato.Corto(it.Q.Nombre, 12);
+            l.Texto(nomC, fNom, colNom, xc + l.S(9), l.YEnBase(fNom, yBaseTop));
+            if (ProcDe(it) is string pr)
+                l.Texto(pr, fMicro, p.Tenue, xc + l.S(9) + l.Ancho(nomC, fNom) + l.S(4), l.YEnBase(fMicro, yBaseTop));
             int xb = xc;
             foreach (var (t, f, col) in cols[i])
             {
@@ -277,6 +306,11 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         }
         Add(it.Cl, c.Contenido.Claude);
         Add(it.Cx, c.Contenido.Codex);
+        if (c.Contenido.Antigravity && (it.AgyTotal > 0 || (it.Q.TieneAntigravity && it.Cl is null && it.Cx is null)))
+        {
+            if (l.Count > 0) l.Add((" · ", fLbl, p.Tenue));
+            l.Add(($"{it.AgyActivas}/{it.AgyTotal}", fVal, it.AgyActivas > 0 ? p.Antigravity : p.Tenue));
+        }
         if (l.Count == 0) l.Add(("—", fLbl, p.Tenue));
         return l;
     }

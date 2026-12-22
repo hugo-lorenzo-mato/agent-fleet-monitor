@@ -170,6 +170,7 @@ internal sealed class PreferenciasForm : Form
             Casilla(t, texto, get, v => { set(v); _a.Contenido.Preset = _a.Contenido.Detectar(); Sincronizar(); });
         C("Cuotas de Claude", () => _a.Contenido.Claude, v => _a.Contenido.Claude = v);
         C("Cuotas de Codex", () => _a.Contenido.Codex, v => _a.Contenido.Codex = v);
+        C("Sesiones de Antigravity (AGY)", () => _a.Contenido.Antigravity, v => _a.Contenido.Antigravity = v);
         C("Ventana de 5 h", () => _a.Contenido.Cinco, v => _a.Contenido.Cinco = v);
         C("Sesiones de agentes", () => _a.Contenido.Sesiones, v => _a.Contenido.Sesiones = v);
         C("Subagentes", () => _a.Contenido.Subagentes, v => _a.Contenido.Subagentes = v);

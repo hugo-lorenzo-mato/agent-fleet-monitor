@@ -252,14 +252,85 @@ internal sealed class FichaRender
             string cap = id;
             l.Clic(rt, () => IrA(cap));
             if (id == "agentes")
-                l.Tip(rt, "Equipos con cuentas de Claude o Codex configuradas (con sesiones activas o en espera)");
+                l.Tip(rt, "Equipos con cuentas o sesiones de Claude, Codex o Antigravity (activas o en espera)");
             x += medidas[i] + l.S(4);
         }
-        // A la derecha: el resumen de avisos con la misma cuenta que la insignia.
+        // A la derecha: resumen de avisos y, si cabe, actividad global de la flota.
+        int xDer = der;
         Color colRes = Avisos.Cuenta == 0 ? Formato.Verde : Formato.PorSeveridad(Avisos.Maxima);
-        if (izq + wTotal + l.S(20) + l.Ancho(Avisos.Encabezado, l.F("peq")) < der)
-            l.Texto(Avisos.Encabezado, l.F("peq"), colRes, der, y + pad + l.S(5), derecha: true);
+        int wAv = l.Ancho(Avisos.Encabezado, l.F("peq"));
+        if (izq + wTotal + l.S(16) + wAv < xDer)
+        {
+            l.Texto(Avisos.Encabezado, l.F("peq"), colRes, xDer, y + pad + l.S(5), derecha: true);
+            xDer -= wAv + l.S(10);
+        }
+        if (Contenido.Sesiones)
+        {
+            var (fAct, fAg, fProc, fAb, fTip) = ResumenFlotaFicha();
+            string? tf = fAct > 0
+                ? $"{fAct} trab." + (fAg > 0 ? $" +{fAg}" : "") + (fProc > 0 ? $" · {fProc} proc." : "")
+                : fAg > 0 ? $"+{fAg} sub." + (fProc > 0 ? $" · {fProc} proc." : "")
+                : fProc > 0 ? $"{fProc} proc." : null;
+            if (tf != null)
+            {
+                int wFl = l.Ancho(tf, fM) + l.S(14);
+                int hFl = fM.Height + l.S(5);
+                if (izq + wTotal + l.S(14) + wFl < xDer)
+                {
+                    int xf = xDer - wFl;
+                    int yf = y + pad + (hTab - hFl) / 2;
+                    Color fg = fAct > 0 || fAg > 0 ? Formato.Verde : Formato.Tenue;
+                    Color bg = fAct > 0 || fAg > 0
+                        ? Formato.Atenuar(Formato.Verde, Formato.Fondo, 0.14)
+                        : Formato.Tarjeta;
+                    l.Pastilla(tf, fM, fg, bg, xf, yf, l.S(7), l.S(2), l.S(6));
+                    if (!string.IsNullOrEmpty(fTip)) l.Tip(new Rectangle(xf, yf, wFl, hFl), fTip);
+                }
+            }
+        }
         return y + hTab + pad * 2 + l.S(8);
+    }
+
+    (int act, int ag, int proc, int ab, string tip) ResumenFlotaFicha()
+    {
+        int act = 0, ag = 0, proc = 0, ab = 0;
+        int clA = 0, clS = 0, clP = 0, clW = 0;
+        int cxA = 0, cxS = 0, cxP = 0, cxW = 0;
+        int agA = 0, agS = 0, agP = 0;
+        foreach (var q in Datos?.Equipos ?? new())
+        {
+            if (!Analisis.EnLinea(q)) continue;
+            var s = Analisis.SesionesVivas(q, Datos, Ahora, Umbrales.DatosViejosSeg);
+            if (s is null) continue;
+            if (Contenido.Claude)
+            {
+                act += s.ClaudeActivas; ab += s.Claude; proc += s.ClaudeProcesosEfectivos;
+                if (Contenido.Subagentes) ag += s.ClaudeAgentes;
+                clA += s.ClaudeActivas; clS += s.Claude; clP += s.ClaudeProcesosEfectivos; clW += s.ClaudeWorkers;
+            }
+            if (Contenido.Codex)
+            {
+                act += s.CodexActivas; ab += s.Codex; proc += s.CodexProcesosEfectivos;
+                if (Contenido.Subagentes) ag += s.CodexAgentes;
+                cxA += s.CodexActivas; cxS += s.Codex; cxP += s.CodexProcesosEfectivos; cxW += s.CodexWorkers;
+            }
+            if (Contenido.Antigravity)
+            {
+                act += s.AgyActivas; ab += s.Agy; proc += s.AgyProcesosEfectivos;
+                if (Contenido.Subagentes) ag += s.AgyAgentes;
+                agA += s.AgyActivas; agS += s.Agy; agP += s.AgyProcesosEfectivos;
+            }
+        }
+        var lineas = new List<string> { $"Flota en vivo · {act} trabajando de {PanelEquipos.Texto.Plural(ab, "sesión", "sesiones")} · {proc} procesos" };
+        if (Contenido.Claude && (clS > 0 || clP > 0))
+            lineas.Add($"Claude: {clA}/{clS} ses." + (clW > 0 ? $" ({clW} -p)" : "") + $" · {clP} proc.");
+        if (Contenido.Codex && (cxS > 0 || cxP > 0))
+            lineas.Add($"Codex: {cxA}/{cxS} ses." + (cxW > 0 ? $" ({cxW} exec)" : "") + $" · {cxP} proc.");
+        if (Contenido.Antigravity && (agS > 0 || agP > 0))
+            lineas.Add($"Antigravity (AGY): {agA}/{agS} ses. · {agP} proc.");
+        if (Contenido.Subagentes && ag > 0)
+            lineas.Add($"Subagentes trabajando: +{ag}");
+        return (act, ag, proc, ab, string.Join("\n", lineas));
     }
 
     // ---- Cuerpo ---------------------------------------------------------------
@@ -584,10 +655,10 @@ internal sealed class FichaRender
         int xDatos = der - pad;
         int xFinCols = xDatos - wDatos;
 
-        var activas = new List<(string id, string hdr, double peso)> { ("equipo", "EQUIPO", 26) };
-        if (Contenido.Claude) activas.Add(("claude", "CLAUDE · USADO", 19));
-        if (Contenido.Codex) activas.Add(("codex", "CODEX · USADO", 19));
-        if (Contenido.Sesiones) activas.Add(("sesiones", "SESIONES", 13));
+        var activas = new List<(string id, string hdr, double peso)> { ("equipo", "EQUIPO", 24) };
+        if (Contenido.Claude) activas.Add(("claude", "CLAUDE · USADO", 18));
+        if (Contenido.Codex) activas.Add(("codex", "CODEX · USADO", 18));
+        if (Contenido.Sesiones) activas.Add(("sesiones", "SES. / PROC.", 17));
         if (Contenido.Recursos != ModoRecursos.Nunca) activas.Add(("sistema", "SISTEMA", 23));
 
         double sumaPesos = activas.Sum(c => c.peso);
@@ -640,9 +711,17 @@ internal sealed class FichaRender
             if (colPos.TryGetValue("sesiones", out var cSe))
             {
                 var ses = Analisis.SesionesVivas(q, Datos, Ahora, Umbrales.DatosViejosSeg);
-                string st = ses is null ? "—" : $"{ses.ClaudeActivas + ses.CodexActivas}/{ses.Claude + ses.Codex}"
-                    + (Contenido.Subagentes && ses.ClaudeAgentes + ses.CodexAgentes > 0 ? $" +{ses.ClaudeAgentes + ses.CodexAgentes}" : "");
-                l.Texto(st, fP, ses is null ? Formato.Gris : Formato.Texto, cSe.x, yp, cSe.ancho, corta: true);
+                if (ses is null)
+                    l.Texto("—", fP, Formato.Gris, cSe.x, yp, cSe.ancho, corta: true);
+                else
+                {
+                    var (sAct, sAb, sAg, sProc, sTip) = ResumenEquipoSesiones(ses);
+                    string st = $"{sAct}/{sAb}"
+                        + (Contenido.Subagentes && sAg > 0 ? $" +{sAg}" : "")
+                        + (sProc > 0 ? $" · {sProc}p" : "");
+                    l.Texto(st, fP, sAct > 0 ? Formato.Texto : Formato.Tenue, cSe.x, yp, cSe.ancho, corta: true);
+                    if (sProc > 0 || sAb > 0) l.Tip(new Rectangle(cSe.x, yr, cSe.ancho, hRow), sTip);
+                }
             }
             if (colPos.TryGetValue("sistema", out var cSi))
             {
@@ -727,6 +806,7 @@ internal sealed class FichaRender
         int hBg = fBp.Height + l.S(5);
         xb += l.Pastilla(badge, fBp, bFg, Formato.Atenuar(bFg, Formato.TarjetaCab, avisosRec.Count == 0 ? 0.14 : 0.19),
             xb, yh + (fEq.Height - hBg) / 2, l.S(7), l.S(2), l.S(8));
+        xb += PastillaProcesosEquipo(l, q, xb + l.S(6), yh, fEq, Formato.TarjetaCab);
         if (Analisis.Midiendo(q, Datos, Ahora, Umbrales.DatosViejosSeg)) xb += l.S(6) + MarcaMidiendo(l, xb + l.S(6), yh, fEq, Formato.TarjetaCab);
 
         int derCab = BotonSsh(l, q, x1 - pad, yh, fEq);
@@ -878,13 +958,63 @@ internal sealed class FichaRender
         return rs.Left - l.S(8);
     }
 
-    /// Filas de Claude y Codex de una tarjeta (con l.G nulo, solo mide).
+    /// Pastilla discreta con el recuento de sesiones activas y procesos de agentes del equipo.
+    int PastillaProcesosEquipo(Lienzo l, Equipo q, int x, int yh, Font fEq, Color fondo)
+    {
+        if (!Contenido.Sesiones) return 0;
+        var ses = Analisis.SesionesVivas(q, Datos, Ahora, Umbrales.DatosViejosSeg);
+        if (ses is null) return 0;
+        var (act, ab, ag, proc, tip) = ResumenEquipoSesiones(ses);
+        if (proc <= 0 && ab <= 0 && ag <= 0) return 0;
+        string txt = act > 0
+            ? $"{act} trab." + (ag > 0 ? $" +{ag}" : "") + (proc > 0 ? $" · {proc} proc." : "")
+            : ag > 0 ? $"+{ag} sub." + (proc > 0 ? $" · {proc} proc." : "")
+            : $"{proc} proc.";
+        Font f = l.F("micro");
+        int h = f.Height + l.S(5);
+        int y = yh + (fEq.Height - h) / 2;
+        Color fg = act > 0 || ag > 0 ? Formato.Texto : Formato.Tenue;
+        Color bg = Formato.Atenuar(act > 0 || ag > 0 ? Formato.Texto : Formato.Tenue, fondo, 0.11);
+        int w = l.Pastilla(txt, f, fg, bg, x, y, l.S(6), l.S(2), l.S(7));
+        l.Tip(new Rectangle(x, y, w, h), tip);
+        return l.S(6) + w;
+    }
+
+    (int act, int ab, int ag, int proc, string tip) ResumenEquipoSesiones(Sesiones s)
+    {
+        int act = (Contenido.Claude ? s.ClaudeActivas : 0) + (Contenido.Codex ? s.CodexActivas : 0) + (Contenido.Antigravity ? s.AgyActivas : 0);
+        int ab = (Contenido.Claude ? s.Claude : 0) + (Contenido.Codex ? s.Codex : 0) + (Contenido.Antigravity ? s.Agy : 0);
+        int ag = Contenido.Subagentes
+            ? (Contenido.Claude ? s.ClaudeAgentes : 0) + (Contenido.Codex ? s.CodexAgentes : 0) + (Contenido.Antigravity ? s.AgyAgentes : 0)
+            : 0;
+        int proc = (Contenido.Claude ? s.ClaudeProcesosEfectivos : 0)
+            + (Contenido.Codex ? s.CodexProcesosEfectivos : 0)
+            + (Contenido.Antigravity ? s.AgyProcesosEfectivos : 0);
+        var lineas = new List<string> { $"Sesiones: {act} trabajando de {ab} · Procesos de agentes: {proc}" };
+        if (Contenido.Claude && (s.Claude > 0 || s.ClaudeProcesosEfectivos > 0))
+            lineas.Add($"Claude: {s.ClaudeActivas}/{s.Claude} ses." + (s.ClaudeWorkers > 0 ? $" ({s.ClaudeWorkers} -p)" : "")
+                + (Contenido.Subagentes && s.ClaudeAgentes > 0 ? $" +{s.ClaudeAgentes} sub." : "")
+                + $" · {s.ClaudeProcesosEfectivos} proc.");
+        if (Contenido.Codex && (s.Codex > 0 || s.CodexProcesosEfectivos > 0))
+            lineas.Add($"Codex: {s.CodexActivas}/{s.Codex} ses." + (s.CodexWorkers > 0 ? $" ({s.CodexWorkers} exec)" : "")
+                + (Contenido.Subagentes && s.CodexAgentes > 0 ? $" +{s.CodexAgentes} sub." : "")
+                + $" · {s.CodexProcesosEfectivos} proc.");
+        if (Contenido.Antigravity && (s.Agy > 0 || s.AgyProcesosEfectivos > 0))
+            lineas.Add($"Antigravity (AGY): {s.AgyActivas}/{s.Agy} ses." + (s.AgyWorkers > 0 ? $" ({s.AgyWorkers} worker)" : "")
+                + (Contenido.Subagentes && s.AgyAgentes > 0 ? $" +{s.AgyAgentes} sub." : "")
+                + $" · {s.AgyProcesosEfectivos} proc.");
+        return (act, ab, ag, proc, string.Join("\n", lineas));
+    }
+
+    /// Filas de Claude, Codex y Antigravity de una tarjeta (con l.G nulo, solo mide).
     int FilasCuota(Lienzo l, Equipo q, int izq, int der, int y)
     {
         var ses = Analisis.SesionesVivas(q, Datos, Ahora, Umbrales.DatosViejosSeg);
         bool lecturaViva = ses != null;
         var vCl = Contenido.Claude && q.Claude is { } cl0 ? FiltrarVentanas(Analisis.VentanasClaude(cl0, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg)) : new();
         var vCx = Contenido.Codex && q.Codex is { } cx0 ? FiltrarVentanas(Analisis.VentanasCodex(cx0, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg)) : new();
+        bool hayAgy = Contenido.Antigravity && (q.TieneAntigravity || (ses?.Agy ?? 0) > 0 || (ses?.AgyProcesos ?? 0) > 0);
+        int wSvc = Math.Max(l.S(60), hayAgy ? l.Ancho("Antigravity", l.F("fuerte")) + l.S(10) : 0);
         // Ranuras alineadas entre Claude y Codex dentro de la tarjeta: 5h y 7d caen en la misma columna.
         bool hay5h = vCl.Any(d => d.EsCinco) || vCx.Any(d => d.EsCinco);
         bool hay7d = vCl.Any(d => d.Etiqueta == "7d") || vCx.Any(d => d.Etiqueta == "7d");
@@ -892,15 +1022,93 @@ internal sealed class FichaRender
 
         if (Contenido.Claude && q.Claude is { } cl)
             y = FilaCuota(l, "Claude", Formato.Claude, cl.Email, cl.Plan, Analisis.Comparten(Datos, q, true),
-                vCl, hay5h, hay7d, modelos,
-                lecturaViva, ses?.Claude ?? 0, ses?.ClaudeActivas ?? 0, ses?.ClaudeAgentes ?? 0, izq, der, y,
+                vCl, hay5h, hay7d, modelos, wSvc,
+                lecturaViva, ses?.Claude ?? 0, ses?.ClaudeActivas ?? 0, ses?.ClaudeAgentes ?? 0,
+                ses?.ClaudeWorkers ?? 0, ses?.ClaudeProcesosEfectivos ?? 0, "worker", "workers",
+                izq, der, y,
                 ses?.ClaudeOlvidadas ?? 0, ses?.ClaudeOlvidadaS ?? 0, HistCuotas?.Agota("Claude", cl.Email, cl.Semanal, Ahora, q.Nombre));
         if (Contenido.Codex && q.Codex is { } cx)
             y = FilaCuota(l, "Codex", Formato.Codex, cx.Email, cx.Plan, Analisis.Comparten(Datos, q, false),
-                vCx, hay5h, hay7d, modelos,
-                lecturaViva, ses?.Codex ?? 0, ses?.CodexActivas ?? 0, ses?.CodexAgentes ?? 0, izq, der, y,
+                vCx, hay5h, hay7d, modelos, wSvc,
+                lecturaViva, ses?.Codex ?? 0, ses?.CodexActivas ?? 0, ses?.CodexAgentes ?? 0,
+                ses?.CodexWorkers ?? 0, ses?.CodexProcesosEfectivos ?? 0, "exec", "exec",
+                izq, der, y,
                 ses?.CodexOlvidadas ?? 0, ses?.CodexOlvidadaS ?? 0, HistCuotas?.Agota("Codex", cx.Email, cx.Semanal, Ahora, q.Nombre));
+        if (hayAgy)
+            y = FilaAntigravity(l, wSvc, lecturaViva, ses?.Agy ?? 0, ses?.AgyActivas ?? 0, ses?.AgyAgentes ?? 0,
+                ses?.AgyWorkers ?? 0, ses?.AgyProcesosEfectivos ?? 0,
+                ses?.AgyOlvidadas ?? 0, ses?.AgyOlvidadaS ?? 0, izq, der, y);
         return y;
+    }
+
+    int FilaAntigravity(Lienzo l, int wSvc, bool lecturaViva, int sesiones, int activas, int agentes,
+        int workers, int procesos, int olvidadas, long olvidadaS, int izq, int der, int y)
+    {
+        Font fP = l.F("peq"), fMi = l.F("micro"), fF = l.F("fuerte");
+        l.Linea(Formato.LineaSuave, izq, y, der, y);
+        y += l.S(7);
+        int hPill = fMi.Height + 2 * l.S(1);
+        int hLinea = Math.Max(fF.Height, Math.Max(fP.Height, hPill));
+        int yBase = l.BaseEnCentro(fF, y + hLinea / 2);
+        int yT = l.YEnBase(fP, yBase);
+
+        l.Texto("Antigravity", fF, Formato.Antigravity, izq, l.YEnBase(fF, yBase));
+        int xe = izq + wSvc;
+        int xs = xe;
+        string izqTxt = "";
+        if (!Contenido.Sesiones)
+        {
+            izqTxt = "AGY instalado";
+            l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
+        }
+        else if (!lecturaViva)
+        {
+            izqTxt = "sesiones sin lectura actual";
+            l.Texto(izqTxt, fP, Formato.Gris, xs, yT);
+        }
+        else if (sesiones > 0 && activas > 0)
+        {
+            xs += l.Pastilla($"{activas} trabajando", fMi, Formato.Texto, Formato.Atenuar(Formato.Antigravity, Formato.Tarjeta, 0.22),
+                xs, y + (hLinea - hPill) / 2, l.S(6), l.S(1), l.S(4)) + l.S(6);
+            izqTxt = $"de {PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")}"
+                + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "")
+                + (workers > 0 ? $" · {workers} worker{(workers == 1 ? "" : "s")}" : "")
+                + (procesos > 0 ? $" · {procesos} proc." : "");
+            l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
+        }
+        else if (sesiones > 0)
+        {
+            izqTxt = $"{PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")} en espera"
+                + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "")
+                + (procesos > 0 ? $" · {procesos} proc." : "");
+            l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
+        }
+        else if (procesos > 0)
+        {
+            izqTxt = $"sin sesiones · {procesos} proc.";
+            l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
+        }
+        else
+        {
+            izqTxt = "sin sesiones";
+            l.Texto(izqTxt, fP, Formato.Gris, xs, yT);
+        }
+        int xFin = xs + l.Ancho(izqTxt, fP);
+        if (Contenido.Sesiones && lecturaViva && olvidadas > 0)
+        {
+            string m = " · " + PanelEquipos.Texto.Olvidadas(olvidadas, olvidadaS);
+            l.Texto(m, fP, Formato.Atenuar(Formato.Amarillo, Formato.Tarjeta, 0.8), xFin, yT);
+            xFin += l.Ancho(m, fP);
+        }
+        if (Contenido.Sesiones && lecturaViva && (sesiones > 0 || procesos > 0))
+            l.Tip(new Rectangle(izq, y - l.S(2), Math.Max(l.S(80), xFin - izq), hLinea + l.S(4)),
+                $"Antigravity (AGY): {activas} trabajando de {PanelEquipos.Texto.Plural(sesiones, "sesión abierta", "sesiones abiertas")} · {procesos} procesos"
+                + (Contenido.Subagentes && agentes > 0 ? $"\n+{PanelEquipos.Texto.Plural(agentes, "subagente trabajando", "subagentes trabajando")}" : ""));
+
+        const string notaDer = "AGY · sin cuota local";
+        if (der - l.Ancho(notaDer, fP) >= xFin + l.S(12))
+            l.Texto(notaDer, fP, Formato.Gris, der, yT, derecha: true);
+        return y + hLinea + l.S(6);
     }
 
     List<CuotaDom> FiltrarVentanas(List<CuotaDom> ventanas) =>
@@ -909,8 +1117,9 @@ internal sealed class FichaRender
             : ventanas;
 
     int FilaCuota(Lienzo l, string servicio, Color colSvc, string? email, string? plan, List<string> otros,
-        List<CuotaDom> ventanas, bool hay5h, bool hay7d, List<string> modelosTarjeta,
-        bool lecturaViva, int sesiones, int activas, int agentes, int izq, int der, int y,
+        List<CuotaDom> ventanas, bool hay5h, bool hay7d, List<string> modelosTarjeta, int wSvc,
+        bool lecturaViva, int sesiones, int activas, int agentes, int workers, int procesos, string etWorkerSing, string etWorkerPlur,
+        int izq, int der, int y,
         int olvidadas, long olvidadaS, long? agota)
     {
         Font fN = l.F("normal"), fP = l.F("peq"), fNum = l.F("num"), fMi = l.F("micro"), fF = l.F("fuerte");
@@ -999,7 +1208,7 @@ internal sealed class FichaRender
 
         // Izquierda: servicio + correo + compartida
         l.Texto(servicio, fF, colSvc, izq, l.YEnBase(fF, yBaseFila));
-        int xe = izq + l.S(60);
+        int xe = izq + wSvc;
         int maxEmailW = Math.Max(l.S(60), der - totalW - xe - l.S(14));
         string shared = otros.Count > 0 ? " · también en " + string.Join(", ", otros) : "";
         if (OcultarCorreos && email != null)
@@ -1035,27 +1244,41 @@ internal sealed class FichaRender
         int yT = l.YEnBase(fP, l.BaseEnCentro(fP, y + hLinea / 2));
         int xs = xe;
         string izqTxt = "";
+        string detProc = (workers > 0 ? $" · {workers} {(workers == 1 ? etWorkerSing : etWorkerPlur)}" : "")
+            + (procesos > 0 ? $" · {procesos} proc." : "");
         if (!Contenido.Sesiones) { }
         else if (!lecturaViva) l.Texto(izqTxt = "sesiones sin lectura actual", fP, Formato.Gris, xs, yT);
         else if (sesiones > 0 && activas > 0)
         {
             xs += l.Pastilla($"{activas} trabajando", fMi, Formato.Texto, Formato.Atenuar(Formato.Texto, Formato.Tarjeta, 0.11), xs, y + (hLinea - hPill) / 2, l.S(6), l.S(1), l.S(4)) + l.S(6);
             izqTxt = $"de {PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")}"
-                + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "");
+                + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "")
+                + detProc;
             l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
         else if (sesiones > 0)
         {
             izqTxt = $"{PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")} en espera"
-                + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "");
+                + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "")
+                + detProc;
+            l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
+        }
+        else if (procesos > 0)
+        {
+            izqTxt = $"sin sesiones · {procesos} proc.";
             l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
         else l.Texto(izqTxt = "sin sesiones", fP, Formato.Gris, xs, yT);
         int xFin = xs + l.Ancho(izqTxt, fP);
-        if (Contenido.Sesiones && lecturaViva && sesiones > 0)
+        if (Contenido.Sesiones && lecturaViva && (sesiones > 0 || procesos > 0))
+        {
+            int interactivas = Math.Max(0, sesiones - workers);
             l.Tip(new Rectangle(xe, y, Math.Max(l.S(40), xFin - xe), hLinea),
-                $"{servicio}: {activas} trabajando de {PanelEquipos.Texto.Plural(sesiones, "sesión abierta", "sesiones abiertas")} en WSL (interactivas, shell y en segundo plano)"
+                $"{servicio}: {activas} trabajando de {PanelEquipos.Texto.Plural(sesiones, "sesión abierta", "sesiones abiertas")} en WSL"
+                + $" ({interactivas} interactivas" + (workers > 0 ? $", {workers} {(workers == 1 ? etWorkerSing : etWorkerPlur)}" : "") + ")"
+                + $"\nProcesos del servicio en marcha: {procesos}"
                 + (Contenido.Subagentes && agentes > 0 ? $"\n+{PanelEquipos.Texto.Plural(agentes, "subagente trabajando", "subagentes trabajando")}" : ""));
+        }
 
         // Sesiones olvidadas: en espera y sin actividad desde hace mas de 24 h.
         if (Contenido.Sesiones && lecturaViva && olvidadas > 0)
@@ -1172,6 +1395,7 @@ internal sealed class FichaRender
         else l.Punto(Formato.Gris, x0 + pad, yh + (fEq.Height - d) / 2, d);
         l.Texto(q.Nombre, fEq, online || sshFail ? Formato.Texto : Formato.Tenue, x0 + pad + d + l.S(8), yh);
         int xNom = x0 + pad + d + l.S(8) + l.Ancho(q.Nombre, fEq) + l.S(10);
+        if (online) xNom += PastillaProcesosEquipo(l, q, xNom, yh, fEq, Formato.Tarjeta);
         if (Analisis.Midiendo(q, Datos, Ahora, Umbrales.DatosViejosSeg)) xNom += MarcaMidiendo(l, xNom, yh, fEq, Formato.Tarjeta) + l.S(10);
 
         int der = BotonSsh(l, q, x1 - pad, yh, fEq);

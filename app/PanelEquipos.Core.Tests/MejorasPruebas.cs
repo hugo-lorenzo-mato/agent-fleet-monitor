@@ -586,4 +586,67 @@ public class MejorasPruebas
         string json = System.Text.Json.JsonSerializer.Serialize(a, Ajustes.OpcionesJson);
         Assert.DoesNotContain("CuotaAntiguaSeg", json);
     }
+
+    [Fact]
+    public void Antigravity_HaceQueElEquipoTengaAgentesYAvisaSiHayOlvidadas()
+    {
+        var q = Vivo("Estación");
+        q.Antigravity = new CuentaAntigravity { Instalado = true };
+        q.Sesiones = new Sesiones
+        {
+            Agy = 2, AgyActivas = 1, AgyProcesos = 2,
+            AgyOlvidadas = 1, AgyOlvidadaS = 36 * 3600,
+        };
+        Assert.True(q.TieneAntigravity);
+        Assert.True(q.TieneAgentes);
+        Assert.True(Analisis.EsEquipoConAgentes(q));
+        Assert.Equal(2, q.Sesiones.AgyProcesosEfectivos);
+
+        var r = Avisos.Evaluar(Flota(q), new Umbrales(), null, Reloj);
+        var av = Assert.Single(r.Informativos.Where(a => a.Categoria == CategoriaAviso.Sesiones));
+        Assert.Equal("Antigravity", av.Servicio);
+        Assert.Equal("1 sesión de Antigravity olvidada", av.Titulo);
+        Assert.Equal(0, r.Cuenta);
+    }
+
+    [Fact]
+    public void ProcesosEfectivos_CompatibilidadConJsonAntiguo()
+    {
+        var e = Estado.Leer("""
+            {"generado": 1800000000, "equipos": [
+              {"nombre": "Viejo", "sesiones": {"claude": 3, "codex": 4, "agy": 2}},
+              {"nombre": "Nuevo", "antigravity": {"instalado": true},
+               "sesiones": {"claude": 3, "claude_procesos": 5, "claude_workers": 1,
+                            "codex": 4, "codex_procesos": 7, "codex_workers": 2,
+                            "agy": 2, "agy_procesos": 3, "agy_workers": 1}}
+            ]}
+            """)!;
+        var sViejo = e.Equipos[0].Sesiones!;
+        Assert.Equal(3, sViejo.ClaudeProcesosEfectivos);
+        Assert.Equal(4, sViejo.CodexProcesosEfectivos);
+        Assert.Equal(2, sViejo.AgyProcesosEfectivos);
+
+        var sNuevo = e.Equipos[1].Sesiones!;
+        Assert.Equal(5, sNuevo.ClaudeProcesosEfectivos);
+        Assert.Equal(1, sNuevo.ClaudeWorkers);
+        Assert.Equal(7, sNuevo.CodexProcesosEfectivos);
+        Assert.Equal(2, sNuevo.CodexWorkers);
+        Assert.Equal(3, sNuevo.AgyProcesosEfectivos);
+        Assert.True(e.Equipos[1].TieneAntigravity);
+    }
+
+    [Fact]
+    public void AjustesV2SinAntigravity_ConservaPresetSoloCuotas()
+    {
+        var nodo = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"Version": 2, "Contenido": {
+              "Preset": "SoloCuotas", "Claude": true, "Codex": true, "Cinco": true,
+              "Sesiones": false, "Subagentes": false, "Recursos": "Nunca",
+              "SinAgentes": false, "Desconectados": false, "DatosAntiguos": "Atenuar", "CuentaAtras": false
+            }}
+            """);
+        var a = AlmacenAjustes.Migrar(nodo);
+        Assert.Equal(PresetContenido.SoloCuotas, a.Contenido.Preset);
+        Assert.False(a.Contenido.Antigravity);
+    }
 }

@@ -29,7 +29,14 @@ public static class EstadoEjemplo
                     Nombre = "Portátil", Acceso = "local", Sonda = "ok", UbuntuActivo = true, Lectura = ahora - 20, LecturaActual = true,
                     Tailscale = new Tailscale { Online = true, Propio = true, Ip = "100.64.0.1" },
                     Recursos = R(23, 32, 14, 1000, 420, temp: new Temperaturas { Cpu = 64, CpuFuente = "hp" }),
-                    Sesiones = new Sesiones { Claude = 3, ClaudeActivas = 2, ClaudeAgentes = 1, Codex = 1, CodexActivas = 1, ClaudeOlvidadas = 1, ClaudeOlvidadaS = 2 * 86400 + 3600 },
+                    Antigravity = new CuentaAntigravity { Instalado = true },
+                    Sesiones = new Sesiones
+                    {
+                        Claude = 3, ClaudeActivas = 2, ClaudeAgentes = 1, ClaudeProcesos = 4, ClaudeWorkers = 1,
+                        Codex = 2, CodexActivas = 1, CodexProcesos = 4, CodexWorkers = 1,
+                        Agy = 2, AgyActivas = 1, AgyProcesos = 2,
+                        ClaudeOlvidadas = 1, ClaudeOlvidadaS = 2 * 86400 + 3600,
+                    },
                     Tmux = new Tmux { Ubuntu = 1 },
                     Claude = new CuentaClaude
                     {
