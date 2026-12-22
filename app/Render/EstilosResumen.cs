@@ -59,6 +59,8 @@ internal sealed record InfoEquipo(
     public int AgyTotal { get; init; }
     public int AgyAgentes { get; init; }
     public int AgyProcesos { get; init; }
+    /// Texto ya interpretado para AGY en barra/tira («1/2», «—/2», «—» o null si no se muestra).
+    public string? AgyTexto { get; init; }
 }
 
 internal static class SeleccionResumen
@@ -71,7 +73,7 @@ internal static class SeleccionResumen
         {
             bool online = Analisis.EnLinea(q) || q.SshFallando;
             if (!online && !c.Contenido.Desconectados) continue;
-            bool agente = Analisis.EsEquipoConAgentes(q);
+            bool agente = q.Claude != null || q.Codex != null || (c.Contenido.Antigravity && q.TieneAntigravity);
             if (!agente)
             {
                 bool conProblema = q.SshFallando
@@ -131,6 +133,14 @@ internal static class SeleccionResumen
             && (cl is null || cl.Value.Reiniciada || mod.Pct > cl.Value.Pct)
             && !(mod.Viejo && cn.DatosAntiguos == ModoAntiguos.Ocultar))
             modeloAviso = mod;
+        bool agyActOk = q.Antigravity?.Actividad != false;
+        int agyAct = cn.Antigravity && cn.Sesiones && agyActOk ? ses?.AgyActivas ?? 0 : 0;
+        int agyTot = cn.Antigravity && cn.Sesiones ? ses?.Agy ?? 0 : 0;
+        int agyAg = cn.Antigravity && cn.Subagentes && agyActOk ? ses?.AgyAgentes ?? 0 : 0;
+        bool soloAgy = q.TieneAntigravity && cl is null && cx is null;
+        string? agyTexto = !cn.Antigravity || !cn.Sesiones ? null
+            : ses is null ? (soloAgy ? "—" : null)
+            : agyTot > 0 || soloAgy ? (agyActOk ? $"{agyAct}/{agyTot}" : $"—/{agyTot}") : null;
         return new InfoEquipo(q, online, q.SshFallando, sev,
             problemas.FirstOrDefault()?.Corto, Math.Max(0, problemas.Count - 1),
             cl, cx, activas, abiertas, agentes, recursos)
@@ -139,10 +149,11 @@ internal static class SeleccionResumen
             ModeloAviso = modeloAviso,
             Procesos = procesos,
             Workers = workers,
-            AgyActivas = cn.Antigravity ? ses?.AgyActivas ?? 0 : 0,
-            AgyTotal = cn.Antigravity ? ses?.Agy ?? 0 : 0,
-            AgyAgentes = cn.Antigravity && cn.Subagentes ? ses?.AgyAgentes ?? 0 : 0,
-            AgyProcesos = cn.Antigravity ? ses?.AgyProcesosEfectivos ?? 0 : 0,
+            AgyActivas = agyAct,
+            AgyTotal = agyTot,
+            AgyAgentes = agyAg,
+            AgyProcesos = cn.Antigravity && cn.Sesiones ? ses?.AgyProcesosEfectivos ?? 0 : 0,
+            AgyTexto = agyTexto,
         };
     }
 
@@ -172,7 +183,7 @@ internal static class SeleccionResumen
             return base_;
         }
         if (agentes > 0)
-            return compacto ? $"+{agentes}" : $"+{agentes} sub." + (procesos > 0 ? $" · {procesos}p" : "");
+            return compacto ? $"+{agentes} sub." : $"+{agentes} sub." + (procesos > 0 ? $" · {procesos}p" : "");
         if (procesos > 0)
             return compacto ? $"{procesos}p" : $"{procesos} proc.";
         return null;

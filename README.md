@@ -72,8 +72,8 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 | | |
 |---|---|
 | **Quotas per machine** | Percentage **used** (0–100 %) for both Claude and Codex, explicitly labelled (`usado` / `% usado`), with aligned progress bars per window (`5h`, `7d` and per-model limits), remaining quota (`queda X%`) next to the reset time, and detailed tooltips with plan info. Per-model limits (e.g. Fable) never hide the general account quota in the taskbar or tray icon. Accounts shared between machines are merged and marked "también en X" (also on X). |
-| **Sessions and subagents** | `×N` open sessions (white if any is working) and `+N` subagents working. Idle subagents are not counted. |
-| **Forgotten sessions** | Claude or Codex sessions that have been waiting with no activity for more than 24 h: "1 olvidada · 2 d" (1 forgotten · 2 d) next to the sessions and an Info alert. |
+| **Sessions, processes and Antigravity (AGY)** | Fleet-wide active count (`N trab. · Mp` / `Nt`) in the taskbar, strip and card header; discreet `Np` process count next to each machine name; per-service breakdown of interactive sessions, non-interactive workers (`claude -p`, `codex exec`, `agy -p`), `+N` working subagents and total OS processes; native Antigravity CLI tracking (`Antigravity` in the detail card, `AGY` in compact views). |
+| **Forgotten sessions** | Claude, Codex or Antigravity sessions that have been waiting with no activity for more than 24 h: "1 olvidada · 2 d" (1 forgotten · 2 d) next to the sessions and an Info alert. |
 | **Quota forecast** | From the app's own reading history it estimates the pace of each account's weekly window. If at that pace it runs out before the reset, the card says so next to the reset: "a este ritmo, se agota jue 18:00" (at this pace, runs out Thu 18:00). |
 | **Resources** | CPU, RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. CPU and disk temperature only where the source is reliable (see [Temperatures](#temperatures)). Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, CPU ≥ 90 °C over two consecutive reads, disk ≥ 60 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. The card draws a CPU and RAM sparkline for the last 2 h. |
 | **Tailscale (optional)** | Online or not, direct or relayed connection, exit node and last seen. |
@@ -344,7 +344,8 @@ A silenced alert (1 h, 8 h or 24 h) does not count on the taskbar, the strip, th
 | Claude sessions | `~/.claude/sessions/<pid>.json`, checked against `/proc` to discard dead processes. |
 | Claude subagents | `~/.claude/projects/*/<session>/subagents/`: working = not finished and active in the last 30 min. |
 | Codex account and quota | The email and plan from `~/.codex/auth.json` (the token is never copied) and `rate_limits` from the latest `rollout-*.jsonl`. |
-| Codex sessions and subagents | `codex` processes; working = their last turn started and has not finished. |
+| Codex sessions and subagents | `codex` processes via `/proc/<pid>/comm` and NUL-delimited `cmdline` (excluding `app-server` and `codex-linux-sandbox` from session count while reporting total processes and `exec` workers); working = open rollout FDs in `/proc/<pid>/fd` whose last turn started and has not finished. |
+| Antigravity (AGY) sessions | `agy` processes via `/proc/<pid>/fd` (`presence/*.lock` and `conversations/*.db*`) cross-referenced read-only against `~/.gemini/antigravity-cli/conversation_summaries.db` (never reads titles or conversation content, and never creates `-wal`/`-shm` files). |
 | Resources | Windows CIM counters (language-independent) and `nvidia-smi`. |
 | Temperatures | CPU: HP BIOS sensor, ASUS ATKACPI interface or the ACPI zone in `temp_zona`. Disk: SMART of the `C:` disk. |
 | Network | `tailscale.exe status --json`, if installed. Without it, a machine counts as online if it answered in this read. |

@@ -222,18 +222,26 @@ for comm_f in "$PROC_DIR"/[0-9]*/comm; do
       ;;
     agy)
       a_proc=$((a_proc + 1))
-      s_agy=$((s_agy + 1))
-      agy_pids+=("$p")
+      sub=tui
       i=1
       while [ "$i" -lt "${#a[@]}" ]; do
         x=${a[i]}
         case "$x" in
           --) break ;;
-          -m|--model|-C|--cwd|--profile|--workspace) i=$((i + 2)); continue ;;
-          -p|--prompt|exec|run) a_wrk=$((a_wrk + 1)); break ;;
+          -p|--print|--prompt|--print=*|--prompt=*) sub=worker; break ;;
+          --add-dir|--agent|--conversation|-r|--resume|--effort|--hub-port|-i|--prompt-interactive|--input-format|--output-format|--json-schema|--log-file|--mode|--model|--print-timeout|--project|--settings)
+            i=$((i + 2)); continue ;;
+          -*) ;;
+          agent|agents|changelog|conversations|help|install|login|logout|mcp|mic-serve|models|plugin|plugins|remote-control|server|update|usage) sub=otro; break ;;
+          *) break ;;
         esac
         i=$((i + 1))
       done
+      if [ "$sub" != "otro" ]; then
+        s_agy=$((s_agy + 1))
+        agy_pids+=("$p")
+        [ "$sub" = "worker" ] && a_wrk=$((a_wrk + 1))
+      fi
       ;;
   esac
 done
@@ -243,33 +251,36 @@ done
 
 # Antigravity (agy): actividad, subagentes y olvidadas cruzando los descriptores
 # abiertos de cada proceso agy (presence/<id>.lock o conversations/<id>.db*) con
-# conversation_summaries.db en solo lectura.
-a_act=0; a_ag=0; a_olv=0; a_olv_s=0
-if [ "$s_agy" -gt 0 ] && [ -f "$AGY_DIR/conversation_summaries.db" ] && command -v python3 >/dev/null 2>&1; then
-  agy_lista=""
-  for p in "${agy_pids[@]}"; do
-    cids=""
-    for fd in "$PROC_DIR/$p/fd/"*; do
-      [ -L "$fd" ] || continue
-      ruta=$(readlink "$fd" 2>/dev/null) || continue
-      cid=""
-      case "$ruta" in
-        */presence/*.lock) cid=${ruta##*/}; cid=${cid%.lock} ;;
-        */conversations/*.db-wal) cid=${ruta##*/}; cid=${cid%.db-wal} ;;
-        */conversations/*.db-shm) cid=${ruta##*/}; cid=${cid%.db-shm} ;;
-        */conversations/*.db) cid=${ruta##*/}; cid=${cid%.db} ;;
-      esac
-      [ -n "$cid" ] || continue
-      case ",$cids," in
-        *,"$cid",*) ;;
-        *) cids="${cids}${cids:+,}$cid" ;;
-      esac
+# conversation_summaries.db en solo lectura (sin crear -wal/-shm).
+a_act=0; a_ag=0; a_olv=0; a_olv_s=0; a_act_ok=true
+if [ "$s_agy" -gt 0 ]; then
+  a_act_ok=false
+  if [ -f "$AGY_DIR/conversation_summaries.db" ] && command -v python3 >/dev/null 2>&1; then
+    agy_lista=""
+    for p in "${agy_pids[@]}"; do
+      cids=""
+      for fd in "$PROC_DIR/$p/fd/"*; do
+        [ -L "$fd" ] || continue
+        ruta=$(readlink "$fd" 2>/dev/null) || continue
+        cid=""
+        case "$ruta" in
+          */presence/*.lock) cid=${ruta##*/}; cid=${cid%.lock} ;;
+          */conversations/*.db-wal) cid=${ruta##*/}; cid=${cid%.db-wal} ;;
+          */conversations/*.db-shm) cid=${ruta##*/}; cid=${cid%.db-shm} ;;
+          */conversations/*.db) cid=${ruta##*/}; cid=${cid%.db} ;;
+        esac
+        [ -n "$cid" ] || continue
+        case ",$cids," in
+          *,"$cid",*) ;;
+          *) cids="${cids}${cids:+,}$cid" ;;
+        esac
+      done
+      et=$(ps -o etimes= -p "$p" 2>/dev/null | tr -dc '0-9')
+      agy_lista="${agy_lista}${agy_lista:+$'\n'}${p}"$'\t'"${et:-0}"$'\t'"${cids}"
     done
-    et=$(ps -o etimes= -p "$p" 2>/dev/null | tr -dc '0-9')
-    agy_lista="${agy_lista}${agy_lista:+$'\n'}${p}"$'\t'"${et:-0}"$'\t'"${cids}"
-  done
-  read -r a_act a_ag a_olv a_olv_s < <(
-    AGY_LISTA="$agy_lista" timeout 3 python3 - "$AGY_DIR/conversation_summaries.db" "$now" "$OLVIDO" 2>/dev/null <<'PY'
+    a_ok=""
+    read -r a_ok a_act a_ag a_olv a_olv_s < <(
+      AGY_LISTA="$agy_lista" timeout 3 python3 - "$AGY_DIR/conversation_summaries.db" "$now" "$OLVIDO" 2>/dev/null <<'PY'
 import datetime as dt
 import os
 import sqlite3
@@ -277,7 +288,6 @@ import sys
 
 db_path, now, olvido = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 procs = []
-live_cids = set()
 for line in os.environ.get("AGY_LISTA", "").splitlines():
     parts = line.split("\t")
     if len(parts) < 3 or not parts[0]:
@@ -285,7 +295,6 @@ for line in os.environ.get("AGY_LISTA", "").splitlines():
     et = int(parts[1]) if parts[1].isdigit() else 0
     cids = [c for c in parts[2].split(",") if c]
     procs.append((et, cids))
-    live_cids.update(cids)
 
 def parse_ts(val):
     if not val:
@@ -296,7 +305,6 @@ def parse_ts(val):
     if not s:
         return None
     try:
-        # Maneja nanosegundos y +00:00 / Z
         s = s.replace(" ", "T").replace("Z", "+00:00")
         if "." in s:
             head, rest = s.split(".", 1)
@@ -312,7 +320,8 @@ def parse_ts(val):
 
 act = ag = olv = olv_s = 0
 try:
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.5)
+    extra = "" if os.path.exists(db_path + "-wal") else "&immutable=1"
+    con = sqlite3.connect(f"file:{db_path}?mode=ro{extra}", uri=True, timeout=0.5)
     rows = {}
     parents = {}
     for cid, status, nfi, killed, parent, lmt in con.execute(
@@ -330,13 +339,30 @@ try:
         pass
     con.close()
 
+    def ancestor_in(cid, grupo):
+        seen = set()
+        cur = parents.get(cid)
+        while cur and cur not in seen:
+            if cur in grupo:
+                return True
+            seen.add(cur)
+            cur = parents.get(cur)
+        return False
+
+    live_cids = set()
     for et, cids in procs:
+        cid_set = set(cids)
+        # Si el mismo proceso abre un .db de un subagente y el de su padre, nos quedamos con las raices.
+        raices = [c for c in cids if not ancestor_in(c, cid_set)]
+        live_cids.update(raices)
         is_act = False
         ult = now - et if et > 0 else now
-        for cid in cids:
+        tiene_fila = False
+        for cid in raices:
             info = rows.get(cid)
             if not info:
                 continue
+            tiene_fila = True
             status, nfi, killed, _, lmt = info
             if not killed and (status == "CASCADE_RUN_STATUS_RUNNING" or nfi):
                 is_act = True
@@ -344,37 +370,29 @@ try:
                 ult = lmt
         if is_act:
             act += 1
-        elif et > olvido and (now - ult) > olvido:
+        elif et > olvido and tiene_fila and (now - ult) > olvido:
             olv += 1
             if (now - ult) > olv_s:
                 olv_s = now - ult
 
-    def has_live_ancestor(cid):
-        seen = set()
-        cur = parents.get(cid)
-        while cur and cur not in seen:
-            if cur in live_cids:
-                return True
-            seen.add(cur)
-            cur = parents.get(cur)
-        return False
-
-    for cid, (status, _, killed, _, _) in rows.items():
-        if cid in live_cids or killed or status != "CASCADE_RUN_STATUS_RUNNING":
+    for cid, (status, nfi, killed, _, _) in rows.items():
+        if cid in live_cids or killed or not (status == "CASCADE_RUN_STATUS_RUNNING" or nfi):
             continue
-        if has_live_ancestor(cid):
+        if ancestor_in(cid, live_cids):
             ag += 1
+    print(f"ok {act} {ag} {olv} {olv_s}")
 except Exception:
     pass
-print(f"{act} {ag} {olv} {olv_s}")
 PY
-  )
+    )
+    [ "$a_ok" = "ok" ] && a_act_ok=true
+  fi
 fi
 a_act=${a_act:-0}; a_ag=${a_ag:-0}; a_olv=${a_olv:-0}; a_olv_s=${a_olv_s:-0}
 [ "$a_act" -gt "$s_agy" ] && a_act=$s_agy
 agy_inst=null
-if [ "$s_agy" -gt 0 ] || [ -f "$AGY_DIR/conversation_summaries.db" ]; then
-  agy_inst='{"instalado":true}'
+if [ "$s_agy" -gt 0 ] || [ "$a_proc" -gt 0 ] || [ -f "$AGY_DIR/conversation_summaries.db" ]; then
+  agy_inst=$(jq -n -c --argjson act "$a_act_ok" '{instalado: true, actividad: $act}')
 fi
 
 x_act=0; x_ag=0

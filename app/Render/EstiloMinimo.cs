@@ -174,7 +174,7 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         var flota = SeleccionResumen.ResumenFlota(eqs);
         var med = l.Medidor();
 
-        int ChipsAncho(Lienzo lz, int x0)
+        int ChipsAncho(Lienzo lz, int x0, bool conFlota)
         {
             int x1 = x0;
             if (SeleccionResumen.MarcaAntiguedad(c) is string viejo)
@@ -184,7 +184,7 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
                 Color ac = p.Sev(c.Avisos.Maxima);
                 x1 += PiezasBarra.Chip(lz, p, $"{c.Avisos.Cuenta}", fNom, ac, ac, x1, capY, capH, punto: true) + gap;
             }
-            if (c.Contenido.Sesiones && SeleccionResumen.TextoFlota(flota.activas, flota.agentes, flota.procesos, compacto: true) is string tf)
+            if (conFlota && c.Contenido.Sesiones && SeleccionResumen.TextoFlota(flota.activas, flota.agentes, flota.procesos, compacto: true) is string tf)
             {
                 bool act = flota.activas > 0 || flota.agentes > 0;
                 x1 += PiezasBarra.Chip(lz, p, tf, fNom, act ? p.Txt : p.Tenue, act ? p.Verde : null, x1, capY, capH, punto: act) + gap;
@@ -193,7 +193,7 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         }
 
         // Contenido de cada columna.
-        bool hayAgy = c.Contenido.Antigravity && eqs.Any(it => it.AgyTotal > 0 || (it.Q.TieneAntigravity && it.Cl is null && it.Cx is null));
+        bool hayAgy = eqs.Any(it => it.AgyTexto != null);
         var cols = eqs.Select(it => Columna(it, c, p, fVal, fLbl)).ToList();
         string? ProcDe(InfoEquipo it) => c.Contenido.Sesiones && it.Online && it.Procesos > 0 ? $"{it.Procesos}p" : null;
         int AnchoCol(Lienzo lz, InfoEquipo it, List<(string t, Font f, Color col)> abajo)
@@ -220,13 +220,24 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         int wLey = Math.Max(med.Ancho(titLey, fMicro), leyenda.Sum(z => med.Ancho(z.t, fLbl))) + l.S(2);
 
         int x0 = l.S(4);
-        int xChips = ChipsAncho(med, x0);
         var anchos = eqs.Select((it, i) => AnchoCol(med, it, cols[i])).ToList();
-        int Total(List<int> sel, int ocultos) => xChips + pad + wLey + sel.Sum(i => hueco + anchos[i]) + pad
-                            + (ocultos > 0 ? gap + PiezasBarra.Chip(med, p, $"+{ocultos}", fNom, p.Tenue, null, 0, capY, capH) : 0) + l.S(4);
-        var mostrar = PiezasBarra.Elegir(eqs, Total, max);
+        // El chip de flota nunca empuja un equipo a «+N»: si no caben todos con el chip, se omite.
+        List<int> ElegirCon(bool conFlota)
+        {
+            int xc0 = ChipsAncho(med, x0, conFlota);
+            int Total(List<int> sel, int ocultos) => xc0 + pad + wLey + sel.Sum(i => hueco + anchos[i]) + pad
+                + (ocultos > 0 ? gap + PiezasBarra.Chip(med, p, $"+{ocultos}", fNom, p.Tenue, null, 0, capY, capH) : 0) + l.S(4);
+            return PiezasBarra.Elegir(eqs, Total, max);
+        }
+        bool usarFlota = c.Contenido.Sesiones && SeleccionResumen.TextoFlota(flota.activas, flota.agentes, flota.procesos, compacto: true) != null;
+        var mostrar = ElegirCon(usarFlota);
+        if (usarFlota && mostrar.Count < eqs.Count)
+        {
+            usarFlota = false;
+            mostrar = ElegirCon(false);
+        }
 
-        int x = ChipsAncho(l, x0);
+        int x = ChipsAncho(l, x0, usarFlota);
         if (eqs.Count == 0)
         {
             string msg = c.Datos is null ? (c.Error != null ? "Sin datos" : "Leyendo…") : "Sin equipos con agentes";
@@ -306,10 +317,10 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         }
         Add(it.Cl, c.Contenido.Claude);
         Add(it.Cx, c.Contenido.Codex);
-        if (c.Contenido.Antigravity && (it.AgyTotal > 0 || (it.Q.TieneAntigravity && it.Cl is null && it.Cx is null)))
+        if (it.AgyTexto is string agyTxt)
         {
             if (l.Count > 0) l.Add((" · ", fLbl, p.Tenue));
-            l.Add(($"{it.AgyActivas}/{it.AgyTotal}", fVal, it.AgyActivas > 0 ? p.Antigravity : p.Tenue));
+            l.Add((agyTxt, fVal, it.AgyActivas > 0 ? p.Antigravity : p.Tenue));
         }
         if (l.Count == 0) l.Add(("—", fLbl, p.Tenue));
         return l;

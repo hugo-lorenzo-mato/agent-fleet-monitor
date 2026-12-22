@@ -143,6 +143,8 @@ public sealed class Sesiones
 public sealed class CuentaAntigravity
 {
     [JsonPropertyName("instalado")] public bool Instalado { get; set; }
+    /// false cuando hay sesiones agy pero no se pudo leer conversation_summaries.db (actividad desconocida).
+    [JsonPropertyName("actividad")] public bool? Actividad { get; set; }
 }
 
 public sealed class Tmux

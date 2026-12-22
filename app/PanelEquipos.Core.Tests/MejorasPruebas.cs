@@ -649,4 +649,18 @@ public class MejorasPruebas
         Assert.Equal(PresetContenido.SoloCuotas, a.Contenido.Preset);
         Assert.False(a.Contenido.Antigravity);
     }
+
+    [Fact]
+    public void Antigravity_ActividadDesconocida_SeDeserializa()
+    {
+        var e = Estado.Leer("""
+            {"generado": 1800000000, "equipos": [
+              {"nombre": "A", "antigravity": {"instalado": true, "actividad": false},
+               "sesiones": {"agy": 2, "agy_activas": 0, "agy_procesos": 2}}
+            ]}
+            """)!;
+        var q = Assert.Single(e.Equipos);
+        Assert.True(q.TieneAntigravity);
+        Assert.False(q.Antigravity!.Actividad);
+    }
 }

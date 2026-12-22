@@ -89,7 +89,8 @@ internal sealed class FichaRender
         var eqs = Datos?.Equipos ?? new();
         return filtro switch
         {
-            "agentes" => eqs.Where(q => Analisis.EsEquipoConAgentes(q) && (Contenido.Desconectados || Analisis.EnLinea(q))).ToList(),
+            "agentes" => eqs.Where(q => (q.Claude != null || q.Codex != null || (Contenido.Antigravity && q.TieneAntigravity))
+                && (Contenido.Desconectados || Analisis.EnLinea(q))).ToList(),
             "equipo" => eqs.Where(q => q.Nombre == EquipoFoco).ToList(),
             _ => eqs.ToList(),
         };
@@ -1035,13 +1036,14 @@ internal sealed class FichaRender
                 izq, der, y,
                 ses?.CodexOlvidadas ?? 0, ses?.CodexOlvidadaS ?? 0, HistCuotas?.Agota("Codex", cx.Email, cx.Semanal, Ahora, q.Nombre));
         if (hayAgy)
-            y = FilaAntigravity(l, wSvc, lecturaViva, ses?.Agy ?? 0, ses?.AgyActivas ?? 0, ses?.AgyAgentes ?? 0,
+            y = FilaAntigravity(l, wSvc, lecturaViva, q.Antigravity?.Actividad != false,
+                ses?.Agy ?? 0, ses?.AgyActivas ?? 0, ses?.AgyAgentes ?? 0,
                 ses?.AgyWorkers ?? 0, ses?.AgyProcesosEfectivos ?? 0,
                 ses?.AgyOlvidadas ?? 0, ses?.AgyOlvidadaS ?? 0, izq, der, y);
         return y;
     }
 
-    int FilaAntigravity(Lienzo l, int wSvc, bool lecturaViva, int sesiones, int activas, int agentes,
+    int FilaAntigravity(Lienzo l, int wSvc, bool lecturaViva, bool actividadConocida, int sesiones, int activas, int agentes,
         int workers, int procesos, int olvidadas, long olvidadaS, int izq, int der, int y)
     {
         Font fP = l.F("peq"), fMi = l.F("micro"), fF = l.F("fuerte");
@@ -1066,6 +1068,13 @@ internal sealed class FichaRender
             izqTxt = "sesiones sin lectura actual";
             l.Texto(izqTxt, fP, Formato.Gris, xs, yT);
         }
+        else if (sesiones > 0 && !actividadConocida)
+        {
+            izqTxt = $"{PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")} · actividad desconocida"
+                + (workers > 0 ? $" · {workers} worker{(workers == 1 ? "" : "s")}" : "")
+                + (procesos > sesiones ? $" · {procesos} proc." : "");
+            l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
+        }
         else if (sesiones > 0 && activas > 0)
         {
             xs += l.Pastilla($"{activas} trabajando", fMi, Formato.Texto, Formato.Atenuar(Formato.Antigravity, Formato.Tarjeta, 0.22),
@@ -1073,14 +1082,14 @@ internal sealed class FichaRender
             izqTxt = $"de {PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")}"
                 + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "")
                 + (workers > 0 ? $" · {workers} worker{(workers == 1 ? "" : "s")}" : "")
-                + (procesos > 0 ? $" · {procesos} proc." : "");
+                + (procesos > sesiones ? $" · {procesos} proc." : "");
             l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
         else if (sesiones > 0)
         {
             izqTxt = $"{PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")} en espera"
                 + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "")
-                + (procesos > 0 ? $" · {procesos} proc." : "");
+                + (procesos > sesiones ? $" · {procesos} proc." : "");
             l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
         else if (procesos > 0)
@@ -1234,7 +1243,7 @@ internal sealed class FichaRender
                 l.Texto(shared, fP, Formato.Tenue, xe + wc, l.YEnBase(fP, yBaseFila), maxEmailW - wc, corta: true);
         }
         if (!string.IsNullOrWhiteSpace(plan))
-            l.Tip(new Rectangle(izq, y - l.S(2), l.S(60) + maxEmailW, fN.Height + l.S(4)),
+            l.Tip(new Rectangle(izq, y - l.S(2), wSvc + maxEmailW, fN.Height + l.S(4)),
                 $"{servicio} · plan {plan}");
 
         // Segunda linea: sesiones a la izquierda + queda % · reinicio [+ prevision si cabe] a la derecha
@@ -1245,7 +1254,7 @@ internal sealed class FichaRender
         int xs = xe;
         string izqTxt = "";
         string detProc = (workers > 0 ? $" · {workers} {(workers == 1 ? etWorkerSing : etWorkerPlur)}" : "")
-            + (procesos > 0 ? $" · {procesos} proc." : "");
+            + (procesos > sesiones ? $" · {procesos} proc." : "");
         if (!Contenido.Sesiones) { }
         else if (!lecturaViva) l.Texto(izqTxt = "sesiones sin lectura actual", fP, Formato.Gris, xs, yT);
         else if (sesiones > 0 && activas > 0)

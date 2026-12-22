@@ -370,11 +370,11 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         }
         Add("Claude", "Cl", p.Claude, it.Cl);
         Add("Codex", "Cx", p.Codex, it.Cx);
-        if (c.Contenido.Antigravity && (it.AgyTotal > 0 || (it.Q.TieneAntigravity && it.Cl is null && it.Cx is null)))
+        if (it.AgyTexto is string agyTxt)
         {
             if (segs.Count > 0) segs.Add((m.Comp ? " " : "  ", m.Lbl, Formato.Atenuar(p.Tenue, bg, 0.55)));
             segs.Add(("AGY ", m.Lbl, p.Antigravity));
-            segs.Add(($"{it.AgyActivas}/{it.AgyTotal}", m.Val, it.AgyActivas > 0 ? p.Txt : p.Tenue));
+            segs.Add((agyTxt, m.Val, it.AgyActivas > 0 ? p.Txt : p.Tenue));
         }
         if (segs.Count == 0) segs.Add(("—", m.Lbl, p.Tenue));
 

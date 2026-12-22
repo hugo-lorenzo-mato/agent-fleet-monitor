@@ -143,8 +143,9 @@ def activity(machine, field, now):
 
 
 def agy_activity(machine):
+    agy_meta = machine.get("antigravity") or {}
     data = machine.get("sesiones")
-    has_agy = bool((machine.get("antigravity") or {}).get("instalado")) or (
+    has_agy = bool(agy_meta.get("instalado")) or (
         isinstance(data, dict) and ((data.get("agy", 0) or 0) > 0 or (data.get("agy_procesos", 0) or 0) > 0)
     )
     if not has_agy:
@@ -155,8 +156,9 @@ def agy_activity(machine):
     act = data.get("agy_activas", 0) or 0
     agents = data.get("agy_agentes", 0) or 0
     procs = max(data.get("agy_procesos", 0) or 0, ses)
-    out = f"{act}/{ses}"
-    if agents:
+    act_ok = agy_meta.get("actividad") is not False
+    out = f"{act}/{ses}" if act_ok else f"{EMPTY}/{ses}"
+    if act_ok and agents:
         out += f"+{agents}"
     if procs > ses:
         out += f" ({procs}p)"
@@ -202,8 +204,9 @@ def rows_for(snapshot, now=None):
 
 
 LEGEND = (
-    "Claude/Codex/AGY: cuota usada (la mayor entre 5 h y semanal; «5h» si manda la de 5 h) · "
+    "Claude/Codex: cuota usada (la mayor entre 5 h y semanal; «5h» si manda la de 5 h) · "
     "trabajando/abiertas (+subagentes, Np procesos si difiere). ~ dato de hace más de 1 h. ↺ reinicio cumplido.",
+    "AGY: trabajando/abiertas de Antigravity CLI (sin cuota local; —/N si no se pudo leer la actividad).",
     "Tokens: uso de Codex registrado hoy en cada equipo, incluida caché. U/W: Ubuntu/Windows.",
     "— indica que el dato no está disponible en esta lectura.",
 )

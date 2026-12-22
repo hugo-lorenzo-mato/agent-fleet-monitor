@@ -490,6 +490,10 @@ class Consulta(unittest.TestCase):
         fila = self.c.rows_for(snapshot)[0]
         self.assertIn("2/3+1 (5p)", fila[3])
         self.assertEqual(fila[4], "1/2")
+        # Actividad desconocida en AGY se muestra como —/N, nunca como 0/N.
+        snapshot["equipos"][0]["antigravity"]["actividad"] = False
+        fila2 = self.c.rows_for(snapshot)[0]
+        self.assertEqual(fila2[4], "—/2")
 
 
 if __name__ == "__main__":

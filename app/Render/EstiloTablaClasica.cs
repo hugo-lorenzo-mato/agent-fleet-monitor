@@ -19,7 +19,7 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
         var filas = new List<(string id, string et, Color col)>();
         if (cn.Claude) filas.Add(("claude", "Claude", p.Claude));
         if (cn.Codex) filas.Add(("codex", "Codex", p.Codex));
-        if (cn.Antigravity && eqs.Any(it => it.Q.TieneAntigravity || it.AgyTotal > 0))
+        if (cn.Antigravity && cn.Sesiones && eqs.Any(it => it.Q.TieneAntigravity || it.AgyTotal > 0))
             filas.Add(("agy", "AGY", p.Antigravity));
         if (cn.Recursos != ModoRecursos.Nunca || filas.Count == 0) filas.Add(("sistema", "Sistema", p.Tenue));
 
@@ -68,11 +68,12 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
                     case "agy":
                     {
                         bool tiene = q.TieneAntigravity || (ses?.Agy ?? 0) > 0;
-                        string tAgy = !tiene || ses is null ? "—" : $"{ses.AgyActivas}/{ses.Agy}";
-                        Color cAgy = !tiene || ses is null ? Formato.Gris : ses.AgyActivas > 0 ? p.Antigravity : p.Tenue;
+                        bool actOk = q.Antigravity?.Actividad != false;
+                        string tAgy = !tiene || ses is null ? "—" : actOk ? $"{ses.AgyActivas}/{ses.Agy}" : $"—/{ses.Agy}";
+                        Color cAgy = !tiene || ses is null ? Formato.Gris : actOk && ses.AgyActivas > 0 ? p.Antigravity : p.Tenue;
                         cifras.Add((tAgy, cAgy, fV));
                         var ins = new List<(string t, Color col)>();
-                        if (cn.Subagentes && (ses?.AgyAgentes ?? 0) > 0) ins.Add(($"+{ses!.AgyAgentes}", colSvc));
+                        if (cn.Subagentes && actOk && (ses?.AgyAgentes ?? 0) > 0) ins.Add(($"+{ses!.AgyAgentes}", colSvc));
                         insignias.Add(ins);
                         break;
                     }
