@@ -316,6 +316,8 @@ public class AvisosPruebas
         var e2 = Flota(q); e2.Generado += 60;
         var a = Assert.Single(Evaluar(e2, h: h).Activos);
         Assert.Equal("SSH sin respuesta", a.Titulo);
+        // Un equipo sin cuentas de agentes no entra en «Con agentes» aunque le falle el SSH.
+        Assert.False(Analisis.EsEquipoConAgentes(q));
     }
 
     [Fact]

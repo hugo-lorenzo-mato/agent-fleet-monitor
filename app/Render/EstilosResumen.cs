@@ -65,8 +65,9 @@ internal static class SeleccionResumen
             bool agente = Analisis.EsEquipoConAgentes(q);
             if (!agente)
             {
-                bool conProblema = c.Contenido.Recursos != ModoRecursos.Nunca
-                    && c.Avisos.DeEquipo(q.Nombre).Any(a => a.Categoria == CategoriaAviso.Recursos);
+                bool conProblema = q.SshFallando
+                    || (c.Contenido.Recursos != ModoRecursos.Nunca
+                        && c.Avisos.DeEquipo(q.Nombre).Any(a => a.Categoria is CategoriaAviso.Recursos or CategoriaAviso.Conexion));
                 if (!(c.Contenido.SinAgentes || (online && conProblema))) continue;
                 if (!online && q.Acceso == "sin acceso" && q.Tailscale is null) continue;
             }

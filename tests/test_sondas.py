@@ -163,6 +163,60 @@ class CuotaSh(unittest.TestCase):
         self.assertIn("$discoLee = [long]$dk.DiskReadBytesPersec", texto)
         self.assertIn("$discoEsc = [long]$dk.DiskWriteBytesPersec", texto)
 
+    def test_codex_rollouts_huerfanos_de_exec_no_cuentan_sin_procesos_exec(self):
+        # 1 codex interactivo en espera + 2 rollouts de codex_exec interrumpidos en task_started
+        # + 1 subagente de codex_exec interrumpido: no debe contar ninguno como activo ni subagente.
+        bin_dir = self.home / "bin"
+        bin_dir.mkdir()
+        ejecutable(bin_dir / "ps", """\
+            #!/usr/bin/env bash
+            case "$*" in
+              *"comm=,args="*)
+                printf 'codex /usr/bin/codex --resume abc\\n'
+                printf 'codex codex-linux-sandbox --launcher-statm-fd=4\\n'
+                ;;
+              *) /bin/ps "$@" ;;
+            esac
+            """)
+        self.rollout([
+            json.dumps({"type": "session_meta", "payload": {"originator": "codex_exec", "source": "exec"}}, separators=(",", ":")),
+            json.dumps({"type": "event_msg", "payload": {"type": "task_started"}}, separators=(",", ":")),
+        ], nombre="rollout-exec1.jsonl")
+        self.rollout([
+            json.dumps({"type": "session_meta", "payload": {"originator": "codex_exec", "source": {"subagent": {"thread_spawn": {}}}}}, separators=(",", ":")),
+            json.dumps({"type": "event_msg", "payload": {"type": "task_started"}}, separators=(",", ":")),
+        ], nombre="rollout-exec-sub.jsonl")
+        env = {"HOME": str(self.home), "PATH": f"{bin_dir}:{os.environ['PATH']}", "LC_ALL": "C.UTF-8"}
+        datos = json.loads(subprocess.run(["bash", str(RAIZ / "cuota.sh")], env=env, capture_output=True,
+                                          text=True, timeout=60, check=True).stdout)
+        ses = datos["sesiones"]
+        self.assertEqual(ses["codex"], 1, "codex-linux-sandbox no cuenta como sesion")
+        self.assertEqual(ses["codex_activas"], 0, "rollouts huerfanos de codex_exec no cuentan si no hay codex exec vivos")
+        self.assertEqual(ses["codex_agentes"], 0, "subagentes huerfanos de codex_exec no cuentan si no hay codex exec vivos")
+
+    def test_codex_activas_no_supera_sesiones_vivas(self):
+        bin_dir = self.home / "bin"
+        bin_dir.mkdir()
+        ejecutable(bin_dir / "ps", """\
+            #!/usr/bin/env bash
+            case "$*" in
+              *"comm=,args="*)
+                printf 'codex /usr/bin/codex --resume abc\\n'
+                ;;
+              *) /bin/ps "$@" ;;
+            esac
+            """)
+        for i in range(3):
+            self.rollout([
+                json.dumps({"type": "session_meta", "payload": {"originator": "codex-tui", "source": "cli"}}, separators=(",", ":")),
+                json.dumps({"type": "event_msg", "payload": {"type": "task_started"}}, separators=(",", ":")),
+            ], nombre=f"rollout-tui-{i}.jsonl")
+        env = {"HOME": str(self.home), "PATH": f"{bin_dir}:{os.environ['PATH']}", "LC_ALL": "C.UTF-8"}
+        datos = json.loads(subprocess.run(["bash", str(RAIZ / "cuota.sh")], env=env, capture_output=True,
+                                          text=True, timeout=60, check=True).stdout)
+        self.assertEqual(datos["sesiones"]["codex"], 1)
+        self.assertEqual(datos["sesiones"]["codex_activas"], 1)
+
 
 # ---------------------------------------------------------------------------
 # recolector.sh

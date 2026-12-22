@@ -153,18 +153,45 @@ for f in "$HOME"/.claude/sessions/*.json; do
     done
   done
 done
-# Codex: procesos de la CLI (sin el app-server). Un hilo TRABAJA si su ultimo
-# evento de turno es task_started; los subagentes son rollouts con
-# source.subagent en su primera linea.
+# Codex: procesos de la CLI (sin el app-server ni los hijos de sandbox). Un hilo
+# TRABAJA si su ultimo evento de turno es task_started; los subagentes son rollouts
+# con source.subagent en su primera linea.
 # El app-server se reconoce por su subcomando, no por la ruta: el binario autonomo de Codex vive en
 # ~/.codex/packages/app-server-daemon/... y su `codex exec` tambien debe contarse.
-s_codex=$(ps -eo comm=,args= 2>/dev/null | awk '$1 == "codex" { for (i = 3; i <= NF; i++) if ($i == "app-server") next; n++ } END { print n + 0 }')
+# Los procesos hijo `codex-linux-sandbox` comparten comm=codex pero no son sesiones.
+s_codex=$(ps -eo comm=,args= 2>/dev/null | awk '$1 == "codex" { if ($2 ~ /(^|\/)codex-linux-sandbox$/) next; for (i = 3; i <= NF; i++) if ($i == "app-server") next; n++ } END { print n + 0 }')
 x_act=0; x_ag=0
 if [ "$s_codex" -gt 0 ]; then
+  s_codex_exec=$(ps -eo comm=,args= 2>/dev/null | awk '$1 == "codex" { if ($2 ~ /(^|\/)codex-linux-sandbox$/) next; ex=0; for (i = 3; i <= NF; i++) { if ($i == "app-server") next; if ($i == "exec") ex=1 } if (ex) n++ } END { print n + 0 }')
+  s_codex_tui=$((s_codex - s_codex_exec)); [ "$s_codex_tui" -lt 0 ] && s_codex_tui=0
+  x_act_exec=0; x_act_tui=0; x_act_otro=0
   while IFS= read -r -d '' f; do
     [ "$(tac "$f" 2>/dev/null | grep -m1 -oE '"type":"(task_started|task_complete|turn_aborted)"')" = '"type":"task_started"' ] || continue
-    if head -1 "$f" | grep -q '"subagent"'; then x_ag=$((x_ag + 1)); else x_act=$((x_act + 1)); fi
+    cab=; IFS= read -r -n 4096 cab <"$f" || [ -n "$cab" ] || continue
+    tipo_orig=otro
+    if [[ "$cab" == *'"originator":"codex_exec"'* || "$cab" == *'"originator": "codex_exec"'* || "$cab" == *'"source":"exec"'* || "$cab" == *'"source": "exec"'* ]]; then
+      tipo_orig=exec
+    elif [[ "$cab" == *'"originator":"codex-tui"'* || "$cab" == *'"originator": "codex-tui"'* || "$cab" == *'"originator":"codex_cli_rs"'* || "$cab" == *'"originator": "codex_cli_rs"'* ]]; then
+      tipo_orig=tui
+    fi
+    if [[ "$cab" == *'"subagent"'* ]]; then
+      case "$tipo_orig" in
+        exec) [ "$s_codex_exec" -gt 0 ] && x_ag=$((x_ag + 1)) ;;
+        tui)  [ "$s_codex_tui" -gt 0 ] && x_ag=$((x_ag + 1)) ;;
+        *)    x_ag=$((x_ag + 1)) ;;
+      esac
+    else
+      case "$tipo_orig" in
+        exec) [ "$s_codex_exec" -gt 0 ] && x_act_exec=$((x_act_exec + 1)) ;;
+        tui)  [ "$s_codex_tui" -gt 0 ] && x_act_tui=$((x_act_tui + 1)) ;;
+        *)    x_act_otro=$((x_act_otro + 1)) ;;
+      esac
+    fi
   done < <(find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -mmin -30 -print0 2>/dev/null)
+  [ "$x_act_exec" -gt "$s_codex_exec" ] && x_act_exec=$s_codex_exec
+  [ "$x_act_tui" -gt "$s_codex_tui" ] && x_act_tui=$s_codex_tui
+  x_act=$((x_act_exec + x_act_tui + x_act_otro))
+  [ "$x_act" -gt "$s_codex" ] && x_act=$s_codex
 fi
 
 # Codex olvidadas. La interfaz interactiva no deja abierto su rollout, asi que cada proceso
@@ -176,7 +203,7 @@ fi
 # los 400 rollouts modificados mas recientes (y 8 s como mucho para encontrarlos).
 x_olv=0; x_olv_s=0
 cx_procs=$(ps -eo pid=,etimes=,comm=,args= 2>/dev/null | awk '
-  $3 == "codex" { for (i = 5; i <= NF; i++) if ($i == "app-server" || $i == "exec") next; print $1, $2 }')
+  $3 == "codex" { if ($4 ~ /(^|\/)codex-linux-sandbox$/) next; for (i = 5; i <= NF; i++) if ($i == "app-server" || $i == "exec") next; print $1, $2 }')
 if [ -n "$cx_procs" ] && awk -v o="$OLVIDO" '$2 > o { f = 1 } END { exit !f }' <<<"$cx_procs"; then
   procs_json=$(while read -r p e; do
       c=$(readlink "/proc/$p/cwd" 2>/dev/null) || continue

@@ -251,6 +251,8 @@ internal sealed class FichaRender
             }
             string cap = id;
             l.Clic(rt, () => IrA(cap));
+            if (id == "agentes")
+                l.Tip(rt, "Equipos con cuentas de Claude o Codex configuradas (con sesiones activas o en espera)");
             x += medidas[i] + l.S(4);
         }
         // A la derecha: el resumen de avisos con la misma cuenta que la insignia.
@@ -1050,6 +1052,10 @@ internal sealed class FichaRender
         }
         else l.Texto(izqTxt = "sin sesiones", fP, Formato.Gris, xs, yT);
         int xFin = xs + l.Ancho(izqTxt, fP);
+        if (Contenido.Sesiones && lecturaViva && sesiones > 0)
+            l.Tip(new Rectangle(xe, y, Math.Max(l.S(40), xFin - xe), hLinea),
+                $"{servicio}: {activas} trabajando de {PanelEquipos.Texto.Plural(sesiones, "sesión abierta", "sesiones abiertas")} en WSL (interactivas y en segundo plano)"
+                + (Contenido.Subagentes && agentes > 0 ? $"\n+{PanelEquipos.Texto.Plural(agentes, "subagente trabajando", "subagentes trabajando")}" : ""));
 
         // Sesiones olvidadas: en espera y sin actividad desde hace mas de 24 h.
         if (Contenido.Sesiones && lecturaViva && olvidadas > 0)
