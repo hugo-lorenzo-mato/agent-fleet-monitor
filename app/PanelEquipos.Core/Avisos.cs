@@ -387,5 +387,10 @@ public static class Avisos
             l.Add(new Aviso(n, null, CategoriaAviso.Datos, Severidad.Info, "Ubuntu apagado",
                 q.Lectura is long le ? $"cuentas leídas {Texto.Hace(le, ahora)}" : "sin datos de cuentas", q.Lectura)
             { Afectados = new[] { n }, Clave = $"datos|{n}|wsl", Corto = "WSL apagado" });
+
+        if (q.Acceso == "ssh" && q.Recursos == null && q.LecturaActual == true && q.Sonda == "fallo")
+            l.Add(new Aviso(n, null, CategoriaAviso.Datos, Severidad.Info, "Windows sin respuesta",
+                "la sonda de recursos no respondió; cuotas y sesiones siguen activas desde WSL", q.Lectura)
+            { Afectados = new[] { n }, Clave = $"datos|{n}|win", Corto = "Sin CPU/RAM" });
     }
 }

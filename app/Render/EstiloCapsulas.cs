@@ -379,7 +379,7 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             // 2 filas o compacta: arriba nombre + insignia; abajo cuotas.
             string? arriba = probTxt ?? actTxt;
             bool arribaEsProb = probTxt != null;
-            if (arribaEsProb && actTxt != null && !m.Comp) segs.Add(($"  · {actTxt}", m.Tag, p.Txt));
+            if (arribaEsProb && actTxt != null) segs.Add(($"  · {actTxt}", m.Tag, p.Txt));
             int wBadge = arriba is null ? 0 : l.Ancho(arriba, m.Tag) + l.S(10);
             int wMide = mide is null ? 0 : sep + l.Ancho(mide, m.Tag);
             int wTop = dsep + l.Ancho(nombre, m.Nom) + wMide + (wBadge > 0 ? sep + wBadge : 0);

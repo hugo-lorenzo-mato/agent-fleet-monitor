@@ -123,14 +123,18 @@ fi
 # actividad es la mas reciente entre el arranque del proceso, el ultimo cambio de estado y la
 # ultima escritura de su transcripcion. Solo se mira en procesos con mas de OLVIDO segundos.
 OLVIDO=${PANEL_OLVIDO_S:-86400}
+PROC_DIR=${PANEL_PROC:-/proc}
 s_claude=0; c_act=0; c_ag=0; c_olv=0; c_olv_s=0
 for f in "$HOME"/.claude/sessions/*.json; do
   [ -r "$f" ] || continue
   IFS=$'\t' read -r pid pst st sid stu < <(jq -r '[.pid, .procStart, .status, .sessionId, ((.statusUpdatedAt | tonumber? // 0) / 1000 | floor)] | map(tostring) | @tsv' "$f" 2>/dev/null) || continue
-  [ -r "/proc/$pid/stat" ] || continue
-  [ "$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')" = "$pst" ] || continue
-  s_claude=$((s_claude + 1)); [ "$st" = "busy" ] && c_act=$((c_act + 1))
-  if [ "$st" != "busy" ]; then
+  [ -r "$PROC_DIR/$pid/stat" ] || continue
+  [ "$(sed 's/.*) //' "$PROC_DIR/$pid/stat" | awk '{print $20}')" = "$pst" ] || continue
+  s_claude=$((s_claude + 1))
+  if [ "$st" = "busy" ]; then
+    c_act=$((c_act + 1))
+  else
+    es_olv=0
     et=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -dc '0-9')
     if [ "${et:-0}" -gt "$OLVIDO" ]; then
       ult=$((now - et))
@@ -139,9 +143,12 @@ for f in "$HOME"/.claude/sessions/*.json; do
       tr=${tr%.*}
       [[ "$tr" =~ ^[0-9]+$ ]] && [ "$tr" -gt "$ult" ] && ult=$tr
       if [ $((now - ult)) -gt "$OLVIDO" ]; then
+        es_olv=1
         c_olv=$((c_olv + 1)); [ $((now - ult)) -gt "$c_olv_s" ] && c_olv_s=$((now - ult))
       fi
     fi
+    # status=shell (herramienta o shell de fondo en marcha) cuenta como activa salvo que este olvidada.
+    [ "$st" = "shell" ] && [ "$es_olv" -eq 0 ] && c_act=$((c_act + 1))
   fi
   for d in "$HOME"/.claude/projects/*/"$sid"/subagents; do
     [ -d "$d" ] || continue
@@ -153,33 +160,80 @@ for f in "$HOME"/.claude/sessions/*.json; do
     done
   done
 done
-# Codex: procesos de la CLI (sin el app-server). Un hilo TRABAJA si su ultimo
-# evento de turno es task_started; los subagentes son rollouts con
-# source.subagent en su primera linea.
-# El app-server se reconoce por su subcomando, no por la ruta: el binario autonomo de Codex vive en
-# ~/.codex/packages/app-server-daemon/... y su `codex exec` tambien debe contarse.
-s_codex=$(ps -eo comm=,args= 2>/dev/null | awk '$1 == "codex" { for (i = 3; i <= NF; i++) if ($i == "app-server") next; n++ } END { print n + 0 }')
+# Codex: una sola pasada sobre /proc (argumentos separados por NUL) para no
+# confundir palabras del prompt con subcomandos y excluir app-server y los hijos
+# codex-linux-sandbox (que comparten comm=codex pero no son sesiones).
+# Actividad y subagentes: rollouts ABIERTOS en /proc/<pid>/fd de todos los
+# procesos de Codex (incluido app-server, que es quien mantiene abiertos los
+# rollouts de las TUI y sus subagentes), sin duplicados. Asi un proceso muerto
+# deja de contar al instante y una herramienta larga (>30 min) sigue contando.
+s_codex=0; cx_todos=(); cx_tui_pids=()
+for comm_f in "$PROC_DIR"/[0-9]*/comm; do
+  [ -r "$comm_f" ] || continue
+  IFS= read -r comm_v <"$comm_f" 2>/dev/null || continue
+  [ "$comm_v" = "codex" ] || continue
+  p=${comm_f#"$PROC_DIR/"}; p=${p%/comm}
+  a=(); mapfile -d '' -t a 2>/dev/null <"$PROC_DIR/$p/cmdline" || continue
+  [ "${#a[@]}" -gt 0 ] && [ "${a[0]##*/}" != "codex-linux-sandbox" ] || continue
+  sub=tui
+  i=1
+  while [ "$i" -lt "${#a[@]}" ]; do
+    x=${a[i]}
+    case "$x" in
+      --) break ;;
+      -m|--model|-c|--config|-s|--sandbox|-C|--cd|-p|--profile|-a|--ask-for-approval|-i|--image|-o|--output-last-message|--add-dir|--output-schema|--color|--local-provider)
+        i=$((i + 2)); continue ;;
+      -*) i=$((i + 1)); continue ;;
+      app-server|exec) sub=$x; break ;;
+      *) sub=tui; break ;;
+    esac
+  done
+  cx_todos+=("$p")
+  if [ "$sub" != "app-server" ]; then
+    s_codex=$((s_codex + 1))
+    [ "$sub" = "tui" ] && cx_tui_pids+=("$p")
+  fi
+done
+
 x_act=0; x_ag=0
-if [ "$s_codex" -gt 0 ]; then
-  while IFS= read -r -d '' f; do
-    [ "$(tac "$f" 2>/dev/null | grep -m1 -oE '"type":"(task_started|task_complete|turn_aborted)"')" = '"type":"task_started"' ] || continue
-    if head -1 "$f" | grep -q '"subagent"'; then x_ag=$((x_ag + 1)); else x_act=$((x_act + 1)); fi
-  done < <(find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -mmin -30 -print0 2>/dev/null)
+if [ "${#cx_todos[@]}" -gt 0 ]; then
+  declare -A _cx_vistos=()
+  for p in "${cx_todos[@]}"; do
+    for fd in "$PROC_DIR/$p/fd/"*; do
+      [ -L "$fd" ] || continue
+      ruta=$(readlink "$fd" 2>/dev/null) || continue
+      [[ "$ruta" == */rollout-*.jsonl ]] || continue
+      [ -r "$ruta" ] || continue
+      [ -z "${_cx_vistos[$ruta]+x}" ] || continue
+      _cx_vistos[$ruta]=1
+      ult_ev=$(tac "$ruta" 2>/dev/null | grep -m1 -oE '"type":[[:space:]]*"(task_started|task_complete|turn_aborted)"' || true)
+      case "$ult_ev" in
+        *'"task_started"'*) ;;
+        *) continue ;;
+      esac
+      cab=; IFS= read -r -n 4096 cab <"$ruta" || [ -n "$cab" ] || continue
+      if [[ "$cab" == *'"subagent"'* ]]; then x_ag=$((x_ag + 1)); else x_act=$((x_act + 1)); fi
+    done
+  done
+  [ "$x_act" -gt "$s_codex" ] && s_codex=$x_act
 fi
 
 # Codex olvidadas. La interfaz interactiva no deja abierto su rollout, asi que cada proceso
-# interactivo (ni app-server ni exec) se empareja con los rollouts interactivos de su misma
-# carpeta: un rollout es del proceso de esa carpeta que arranco justo antes de crearlo. Los que
-# no tienen dueno (sesiones reanudadas) o son ambiguos (otro proceso de la carpeta arranco a
-# menos de 2 min de su creacion) cuentan como actividad de todos los procesos de esa carpeta:
-# ante la duda, no se marca. Solo se calcula si algun proceso lleva mas de OLVIDO s, y solo con
-# los 400 rollouts modificados mas recientes (y 8 s como mucho para encontrarlos).
+# interactivo (ni app-server ni exec, ya filtrado en cx_tui_pids) se empareja con los rollouts
+# interactivos de su misma carpeta: un rollout es del proceso de esa carpeta que arranco justo
+# antes de crearlo. Los que no tienen dueno (sesiones reanudadas) o son ambiguos (otro proceso
+# de la carpeta arranco a menos de 2 min de su creacion) cuentan como actividad de todos los
+# procesos de esa carpeta: ante la duda, no se marca. Solo se calcula si algun proceso lleva
+# mas de OLVIDO s, y solo con los 400 rollouts modificados mas recientes (y 8 s como mucho).
 x_olv=0; x_olv_s=0
-cx_procs=$(ps -eo pid=,etimes=,comm=,args= 2>/dev/null | awk '
-  $3 == "codex" { for (i = 5; i <= NF; i++) if ($i == "app-server" || $i == "exec") next; print $1, $2 }')
+cx_procs=""
+for p in "${cx_tui_pids[@]}"; do
+  et=$(ps -o etimes= -p "$p" 2>/dev/null | tr -dc '0-9')
+  [ -n "$et" ] && cx_procs="${cx_procs}${cx_procs:+$'\n'}$p $et"
+done
 if [ -n "$cx_procs" ] && awk -v o="$OLVIDO" '$2 > o { f = 1 } END { exit !f }' <<<"$cx_procs"; then
   procs_json=$(while read -r p e; do
-      c=$(readlink "/proc/$p/cwd" 2>/dev/null) || continue
+      c=$(readlink "$PROC_DIR/$p/cwd" 2>/dev/null) || continue
       jq -n -c --argjson pid "$p" --argjson inicio "$((now - e))" --arg cwd "$c" '{pid: $pid, inicio: $inicio, cwd: $cwd}'
     done <<<"$cx_procs" | jq -s -c .)
   desde=$(jq -r --argjson o "$OLVIDO" --argjson now "$now" '[.[] | select($now - .inicio > $o) | .inicio] | min // empty' <<<"$procs_json")

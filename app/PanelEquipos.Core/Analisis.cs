@@ -122,7 +122,9 @@ public static class Analisis
         q.Tailscale?.Online == true || q.Tailscale?.Propio == true || q.Acceso == "local"
         || q.Recursos != null || q.LecturaActual == true;
 
-    public static bool EsEquipoConAgentes(Equipo q) => q.TieneAgentes || q.SshFallando;
+    /// Equipo con cuentas de Claude o Codex configuradas (un fallo SSH de un servidor
+    /// sin agentes no lo mete en la pestaña «Con agentes»).
+    public static bool EsEquipoConAgentes(Equipo q) => q.TieneAgentes;
 
     /// «Midiendo» solo con una lectura actual y un estado reciente (como las sesiones).
     public static bool Midiendo(Equipo q, Estado? e, long ahora, long maxEdad = 240) =>

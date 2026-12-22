@@ -316,6 +316,28 @@ public class AvisosPruebas
         var e2 = Flota(q); e2.Generado += 60;
         var a = Assert.Single(Evaluar(e2, h: h).Activos);
         Assert.Equal("SSH sin respuesta", a.Titulo);
+        // Un equipo sin cuentas de agentes no entra en «Con agentes» aunque le falle el SSH.
+        Assert.False(Analisis.EsEquipoConAgentes(q));
+    }
+
+    [Fact]
+    public void RespaldoWslSinPowerShell_NoEsSshFallandoYEmiteInfo()
+    {
+        var q = new Equipo
+        {
+            Nombre = "Asus", Acceso = "ssh", SshAlias = "asus", Sonda = "fallo",
+            Tailscale = new Tailscale { Online = true },
+            Recursos = null, LecturaActual = true, Lectura = Ahora - 5,
+            Claude = new CuentaClaude { Email = "c@example.com", Semanal = V(10, 60) },
+            Sesiones = new Sesiones { Codex = 12, CodexActivas = 12 },
+        };
+        Assert.False(q.SshFallando);
+        Assert.True(Analisis.EsEquipoConAgentes(q));
+        var e = Flota(q);
+        Assert.NotNull(Analisis.SesionesVivas(q, e, Ahora));
+        var r = Evaluar(e);
+        Assert.Empty(r.Activos);
+        Assert.Contains(r.Informativos, a => a.Clave == "datos|Asus|win" && a.Titulo == "Windows sin respuesta");
     }
 
     [Fact]
