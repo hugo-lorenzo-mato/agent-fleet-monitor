@@ -69,7 +69,7 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 
 | | |
 |---|---|
-| **Cuotas por equipo** | Ventana de 5 h, semanal y límites por modelo de Claude; semanal de Codex. Las cuentas compartidas entre equipos se fusionan y se indica «también en X». |
+| **Cuotas por equipo** | Porcentaje **usado** (0–100 %) tanto en Claude como en Codex, con etiqueta explícita (`usado` / `% usado`), barras horizontales alineadas por ventana (`5h`, `7d` y límites por modelo), cuánto **queda** libre junto al reinicio y tooltips con plan y detalle. Los límites por modelo (p. ej. Fable) no tapan la cuota general en la barra ni en el icono. Las cuentas compartidas entre equipos se fusionan y se indica «también en X». |
 | **Sesiones y subagentes** | `×N` sesiones abiertas (en blanco si alguna trabaja) y `+N` subagentes trabajando. Un subagente en espera no cuenta. |
 | **Sesiones olvidadas** | Sesiones de Claude o Codex que llevan más de 24 h en espera y sin actividad: «1 olvidada · 2 d» junto a las sesiones y un aviso Info. |
 | **Previsión de la cuota** | Con el historial de lecturas de la propia aplicación estima el ritmo de la ventana semanal de cada cuenta. Si a ese ritmo se agota antes del reinicio, la ficha lo dice junto al reinicio: «a este ritmo, se agota jue 18:00». |

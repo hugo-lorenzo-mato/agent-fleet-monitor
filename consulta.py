@@ -99,26 +99,29 @@ def stale(window, now):
 
 
 def quota(service, field, now):
-    """Cuota que manda: la mayor entre 5 h, semanal y (en Claude) limites por modelo."""
+    """Cuota que manda: la mayor entre 5 h y semanal; los limites por modelo solo si no hay general."""
     if not isinstance(service, dict):
         return EMPTY
-    candidates = []
+    general = []
     for key, five in (("cinco", True), ("semanal", False)):
         window = service.get(key)
         if isinstance(window, dict) and _number(window.get("pct")):
-            candidates.append((window, five))
+            general.append((window, five, None))
+    models = []
     if field == "claude":
         for model in service.get("modelos") or []:
             if isinstance(model, dict) and _number(model.get("pct")) \
                     and (model["pct"] > 0 or not stale(model, now)):
-                candidates.append((model, False))
+                models.append((model, False, model.get("nombre") or "modelo"))
+    candidates = general if general else models
     if not candidates:
         return EMPTY
-    live = [(w, five) for w, five in candidates if not reset_done(w, now)]
+    live = [(w, five, name) for w, five, name in candidates if not reset_done(w, now)]
     if not live:
         return RESET_DONE
-    window, five = max(live, key=lambda c: (c[0]["pct"], c[1]))
-    value = percent(window["pct"]) + (" 5h" if five else "")
+    window, five, name = max(live, key=lambda c: (c[0]["pct"], c[1]))
+    suffix = " 5h" if five else (f" {name}" if name else "")
+    value = percent(window["pct"]) + suffix
     return f"~{value}" if stale(window, now) else value
 
 

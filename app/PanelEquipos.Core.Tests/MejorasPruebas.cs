@@ -464,4 +464,126 @@ public class MejorasPruebas
         Assert.Equal("mañana 18:00", Texto.DiaHora(hoy18 + 86400, base_));
         Assert.Matches(@"^[a-zé]{3} 18:00$", Texto.DiaHora(hoy18 + 3 * 86400, base_));
     }
+
+    // ---- Alcance por modelo, redondeo, correo nulo y tooltip del icono ------------
+    [Fact]
+    public void Modelo_no_tapa_cuota_general_en_PeorClaude_y_se_nombra_si_va_solo()
+    {
+        var c = new CuentaClaude
+        {
+            Email = "c@example.com",
+            Semanal = new Ventana { Pct = 78, At = Ahora - 60, Reset = Ahora + 86400 },
+            Modelos = new() { new LimiteModelo { Nombre = "Fable", Pct = 100, At = Ahora - 7200, Reset = Ahora + 86400 } },
+        };
+        var peor = Analisis.PeorClaude(c, Ahora)!.Value;
+        Assert.Equal("7d", peor.Etiqueta);
+        Assert.Equal(78, peor.UsadoRedondeado);
+        Assert.Equal(22, peor.QuedaRedondeado);
+        Assert.False(peor.EsModelo);
+
+        var mod = Analisis.PeorModeloClaude(c, Ahora)!.Value;
+        Assert.True(mod.EsModelo);
+        Assert.Equal("Fable", mod.Etiqueta);
+        Assert.Equal(100, mod.UsadoRedondeado);
+
+        // Si no hay ventana general, el modelo pasa a mandar.
+        c.Semanal = null;
+        var soloMod = Analisis.PeorClaude(c, Ahora)!.Value;
+        Assert.True(soloMod.EsModelo);
+        Assert.Equal("Fable", soloMod.Etiqueta);
+    }
+
+    [Fact]
+    public void PeorClaude_y_PeorCodex_respetan_limite_antiguedad()
+    {
+        var c = new CuentaClaude { Email = "c@example.com", Semanal = new Ventana { Pct = 50, At = Ahora - 5400, Reset = Ahora + 86400 } };
+        Assert.True(Analisis.PeorClaude(c, Ahora, limite: 3600)!.Value.Viejo);
+        Assert.False(Analisis.PeorClaude(c, Ahora, limite: 7200)!.Value.Viejo);
+    }
+
+    [Fact]
+    public void Codex_sin_correo_avisa_y_registra_historial_por_equipo()
+    {
+        var q = Vivo("Asus");
+        q.Codex = new CuentaCodex { Email = null, Plan = "pro", Semanal = new Ventana { Pct = 92, At = Ahora - 60, Reset = Ahora + 86400 } };
+        var r = Avisos.Evaluar(Flota(q), new Umbrales(), null, Reloj);
+        var av = Assert.Single(r.Activos);
+        Assert.Equal("Asus", av.Equipo);
+        Assert.Null(av.Cuenta);
+        Assert.Contains("Codex semanal al 92 %", av.Titulo);
+
+        var h = new HistorialCuotas();
+        Assert.True(h.Registrar(Flota(q), Ahora));
+        Assert.Contains("Codex|equipo:asus", h.Series.Keys);
+    }
+
+    [Fact]
+    public void Clave_cuota_tolera_desfase_menor_de_media_hora_en_reinicio()
+    {
+        var q1 = Vivo("A");
+        q1.Claude = new CuentaClaude { Email = "c@example.com", Semanal = new Ventana { Pct = 90, At = Ahora - 60, Reset = Ahora + 86400 } };
+        var q2 = Vivo("A");
+        q2.Claude = new CuentaClaude { Email = "c@example.com", Semanal = new Ventana { Pct = 90, At = Ahora - 30, Reset = Ahora + 86400 + 120 } };
+        var a1 = Assert.Single(Avisos.Evaluar(Flota(q1), new Umbrales(), null, Reloj).Activos);
+        var a2 = Assert.Single(Avisos.Evaluar(Flota(q2), new Umbrales(), null, Reloj).Activos);
+        Assert.Equal(a1.Clave, a2.Clave);
+    }
+
+    [Fact]
+    public void Redondeo_coherente_en_aviso_tramo_y_queda()
+    {
+        var u = new Umbrales();
+        Assert.Equal(Severidad.Atencion, Avisos.NivelCuota(84.6, u));
+        Assert.Equal(TramoIcono.Rojo, EstadoIcono.Tramo(84.6, null));
+        var d = new CuotaDom(84.6, false, false, Ahora, Ahora + 86400, false, "7d");
+        Assert.Equal(85, d.UsadoRedondeado);
+        Assert.Equal(15, d.QuedaRedondeado);
+    }
+
+    [Fact]
+    public void Aviso_modelo_incluye_nombre_en_Corto()
+    {
+        var q = Vivo("A");
+        q.Claude = new CuentaClaude
+        {
+            Email = "c@example.com",
+            Semanal = new Ventana { Pct = 40, At = Ahora - 60, Reset = Ahora + 86400 },
+            Modelos = new() { new LimiteModelo { Nombre = "Fable", Pct = 100, At = Ahora - 60, Reset = Ahora + 86400 } },
+        };
+        var av = Assert.Single(Avisos.Evaluar(Flota(q), new Umbrales(), null, Reloj).Activos);
+        Assert.Equal("Claude 100% Fable", av.Corto);
+    }
+
+    [Fact]
+    public void Tooltip_icono_dice_usado_y_respeta_63_caracteres()
+    {
+        var cl = new CuotaDom(78, false, false, Ahora, Ahora + 86400, false, "7d");
+        var cx = new CuotaDom(66, false, false, Ahora, Ahora + 86400, false, "7d");
+        string t = EstadoIcono.Tooltip(cl, cx, ResultadoAvisos.Vacio, gris: false);
+        Assert.Contains("usada", t, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Claude 78%", t);
+        Assert.Contains("Codex 66%", t);
+        Assert.True(t.Length <= 63);
+
+        var mod = new CuotaDom(100, true, false, Ahora - 7200, Ahora + 86400, false, "ModeloMuyLargo", EsModelo: true);
+        var avs = new ResultadoAvisos(new[]
+        {
+            new Aviso("A", null, CategoriaAviso.Cuota, Severidad.Critico, "t1", "d", Ahora) { Afectados = new[] { "A" }, Clave = "1" },
+            new Aviso("B", null, CategoriaAviso.Recursos, Severidad.Atencion, "t2", "d", Ahora) { Afectados = new[] { "B" }, Clave = "2" },
+        }, Ahora);
+        string t2 = EstadoIcono.Tooltip(mod, cx, avs, gris: false);
+        Assert.True(t2.Length <= 63);
+        Assert.Contains("usad", t2, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Umbrales_normaliza_colgados_y_no_serializa_CuotaAntiguaSeg()
+    {
+        var u = new Umbrales { ColgadosAtencion = 50, ColgadosCritico = 10 }.Normalizar();
+        Assert.Equal(50, u.ColgadosAtencion);
+        Assert.Equal(50, u.ColgadosCritico);
+        var a = new Ajustes();
+        string json = System.Text.Json.JsonSerializer.Serialize(a, Ajustes.OpcionesJson);
+        Assert.DoesNotContain("CuotaAntiguaSeg", json);
+    }
 }

@@ -263,12 +263,20 @@ fi
      | from_entries) as $CL
   # Codex por cuenta (semanal y 5 h). La semanal solo si su ventana dura mas de
   # 5 h (cachés antiguas podian traer la de 5 h duplicada como semanal).
-  | ([ $E[] | .ubuntu // empty | .codex as $x | select(($x.email | correo) != null and ($x.cuota | type) == "object")
+  # Si un equipo tiene cuota local pero sin correo (auth.json sin id_token), se
+  # conserva normalizada y sin fusionar con otros equipos.
+  | def cx_semanal($c):
+      if ($c | type) == "object" and (($c.ventana_min // 10080) > 300) and $c.pct != null
+      then ($c | del(.cinco, .alcanzado, .plan) | .reset |= iso | .at |= iso) + {fuente: "registro"}
+      else null end;
+    def cx_cinco($c):
+      if ($c.cinco | type) == "object"
+      then ($c.cinco | .reset |= iso | .at |= iso) + {fuente: "registro"}
+      else null end;
+    ([ $E[] | .ubuntu // empty | .codex as $x | select(($x.email | correo) != null and ($x.cuota | type) == "object")
        | {email: ($x.email | correo),
-          semanal: (if (($x.cuota.ventana_min // 10080) > 300) and $x.cuota.pct != null
-                    then ($x.cuota | del(.cinco, .alcanzado, .plan) | .reset |= iso | .at |= iso) + {fuente: "registro"} else null end),
-          cinco: (if ($x.cuota.cinco | type) == "object"
-                  then ($x.cuota.cinco | .reset |= iso | .at |= iso) + {fuente: "registro"} else null end)} ]
+          semanal: cx_semanal($x.cuota),
+          cinco: cx_cinco($x.cuota)} ]
      | group_by(.email)
      | map({key: .[0].email, value: {
          semanal: ([.[].semanal] | freshest | resolve),
@@ -287,5 +295,10 @@ fi
           sesiones: (.ubuntu.sesiones // null),
           claude: (if (.ubuntu.claude.email | correo) == null then null else
                    {email: .ubuntu.claude.email, plan: .ubuntu.claude.plan} + ($CL[.ubuntu.claude.email | correo] // {}) end),
-          codex:  (if (.ubuntu.codex.email | correo) == null then null else
-                   {email: .ubuntu.codex.email, plan: .ubuntu.codex.plan} + ($CX[.ubuntu.codex.email | correo] // {semanal: null, cinco: null}) end)} ]}'
+          codex:  (if (.ubuntu.codex.email | correo) != null then
+                   {email: .ubuntu.codex.email, plan: .ubuntu.codex.plan} + ($CX[.ubuntu.codex.email | correo] // {semanal: null, cinco: null})
+                   elif (.ubuntu.codex.cuota | type) == "object" then
+                   {email: null, plan: (.ubuntu.codex.plan // null),
+                    semanal: ([cx_semanal(.ubuntu.codex.cuota)] | freshest | resolve),
+                    cinco:   ([cx_cinco(.ubuntu.codex.cuota)]   | freshest | resolve)}
+                   else null end)} ]}'

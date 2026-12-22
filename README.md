@@ -71,7 +71,7 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 
 | | |
 |---|---|
-| **Quotas per machine** | Claude's 5-hour, weekly and per-model limits; Codex's weekly limit. Accounts shared between machines are merged and marked "también en X" (also on X). |
+| **Quotas per machine** | Percentage **used** (0–100 %) for both Claude and Codex, explicitly labelled (`usado` / `% usado`), with aligned progress bars per window (`5h`, `7d` and per-model limits), remaining quota (`queda X%`) next to the reset time, and detailed tooltips with plan info. Per-model limits (e.g. Fable) never hide the general account quota in the taskbar or tray icon. Accounts shared between machines are merged and marked "también en X" (also on X). |
 | **Sessions and subagents** | `×N` open sessions (white if any is working) and `+N` subagents working. Idle subagents are not counted. |
 | **Forgotten sessions** | Claude or Codex sessions that have been waiting with no activity for more than 24 h: "1 olvidada · 2 d" (1 forgotten · 2 d) next to the sessions and an Info alert. |
 | **Quota forecast** | From the app's own reading history it estimates the pace of each account's weekly window. If at that pace it runs out before the reset, the card says so next to the reset: "a este ritmo, se agota jue 18:00" (at this pace, runs out Thu 18:00). |

@@ -101,8 +101,12 @@ public sealed class HistorialAvisos
 public static class Avisos
 {
     // --- Niveles inmediatos (para colorear celdas y cifras) ------------------
-    public static Severidad? NivelCuota(double pct, Umbrales u) =>
-        !u.AvisarCuotas ? null : pct >= u.CuotaCritico ? Severidad.Critico : pct >= u.CuotaAtencion ? Severidad.Atencion : null;
+    public static Severidad? NivelCuota(double pct, Umbrales u)
+    {
+        if (!u.AvisarCuotas) return null;
+        double p = Math.Round(pct);
+        return p >= u.CuotaCritico ? Severidad.Critico : p >= u.CuotaAtencion ? Severidad.Atencion : null;
+    }
 
     public static Severidad? NivelRam(double? pct, Umbrales u) =>
         pct is not double p ? null : p >= u.RamCritico ? Severidad.Critico : p >= u.RamAtencion ? Severidad.Atencion : null;
@@ -142,9 +146,9 @@ public static class Avisos
         int Racha(string clave, bool supera) =>
             historial is null ? (supera ? int.MaxValue : 0) : historial.Observar(clave, e.Generado, supera);
 
-        Cuotas(e, u, ahora, l, silencios, "Claude", q => q.Claude?.Email,
+        Cuotas(e, u, ahora, l, silencios, "Claude", q => q.Claude != null, q => q.Claude?.Email,
             q => Analisis.VentanasClaude(q.Claude, ahora, true, u.CuotaAntiguaSeg));
-        Cuotas(e, u, ahora, l, silencios, "Codex", q => q.Codex?.Email,
+        Cuotas(e, u, ahora, l, silencios, "Codex", q => q.Codex != null, q => q.Codex?.Email,
             q => Analisis.VentanasCodex(q.Codex, ahora, true, u.CuotaAntiguaSeg));
 
         foreach (var q in e.Equipos)
@@ -204,13 +208,16 @@ public static class Avisos
 
     static string EnEquipos(IReadOnlyList<string> eqs) => "en " + Texto.Lista(eqs);
 
-    /// Un aviso por cuenta (servicio + correo sin mayusculas), con todos sus equipos.
+    /// Un aviso por cuenta (servicio + correo sin mayusculas, o por equipo si no hay correo),
+    /// con todos sus equipos.
     static void Cuotas(Estado e, Umbrales u, long ahora, List<Aviso> l, IReadOnlyDictionary<string, long>? silencios,
-        string servicio, Func<Equipo, string?> correo, Func<Equipo, List<CuotaDom>> ventanas)
+        string servicio, Func<Equipo, bool> tiene, Func<Equipo, string?> correo, Func<Equipo, List<CuotaDom>> ventanas)
     {
         var grupos = e.Equipos
-            .Where(q => !string.IsNullOrWhiteSpace(correo(q)))
-            .GroupBy(q => correo(q)!.Trim().ToLowerInvariant());
+            .Where(tiene)
+            .GroupBy(q => !string.IsNullOrWhiteSpace(correo(q))
+                ? correo(q)!.Trim().ToLowerInvariant()
+                : $"equipo:{q.Nombre.Trim().ToLowerInvariant()}");
         foreach (var g in grupos)
         {
             var eqs = g.Select(q => q.Nombre).Distinct().ToList();
@@ -225,24 +232,28 @@ public static class Avisos
             var evaluadas = vs.Select(d =>
             {
                 Severidad? sev = !u.AvisarCuotas ? null
-                    : d.Viejo ? (d.Pct >= u.CuotaAntiguaAtencion ? Severidad.Atencion : null)
+                    : d.Viejo ? (Math.Round(d.Pct) >= u.CuotaAntiguaAtencion ? Severidad.Atencion : null)
                     : NivelCuota(d.Pct, u);
                 return (d, sev);
             }).ToList();
 
-            string cuenta = correo(g.First())!;
-            string clave(CuotaDom d) => $"cuota|{servicio}|{g.Key}|{d.Etiqueta}|{d.Reset}";
+            string? cuenta = correo(g.First());
+            if (string.IsNullOrWhiteSpace(cuenta)) cuenta = null;
+            // Tolerancia de 1 h en el reinicio (como HistorialCuotas) para que pequeñas diferencias
+            // de redondeo entre fuentes no repitan globos ni rompan un silencio activo.
+            string clave(CuotaDom d) => $"cuota|{servicio}|{g.Key}|{d.Etiqueta}|{(d.Reset is long r ? ((r + 1800) / 3600).ToString() : "")}";
 
             Aviso AvisoDe(CuotaDom d, Severidad sev)
             {
                 string detalle = d.Viejo
                     ? $"puede seguir alta · {(d.At is long at ? Texto.Hace(at, ahora) : "sin fecha")} · {EnEquipos(eqs)}"
                     : EnEquipos(eqs) + (d.Reset is long r && r > ahora ? $" · reinicia {Texto.Falta(r - ahora)}" : "");
+                string sufijo = d.EsCinco ? " 5h" : d.EsModelo ? $" {d.Etiqueta}" : "";
                 return new Aviso(eqs[0], cuenta, CategoriaAviso.Cuota, sev,
                     $"{servicio} {NombreVentana(d)} al {Texto.PctEsp(d.Pct)}", detalle, d.At)
                 {
                     Afectados = eqs, Clave = clave(d), Antiguo = d.Viejo, Servicio = servicio,
-                    Corto = $"{servicio} {Texto.Pct(d.Pct)}" + (d.EsCinco ? " 5h" : ""),
+                    Corto = $"{servicio} {Texto.Pct(d.Pct)}{sufijo}",
                 };
             }
             // Cada ventana se silencia por separado: la que manda se elige entre las NO

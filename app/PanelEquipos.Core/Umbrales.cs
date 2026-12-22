@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace PanelEquipos;
 
 /// Umbrales de los avisos (configurables en Preferencias > Avisos). Los valores
@@ -56,7 +58,7 @@ public sealed class Umbrales
     /// Datos del monitor con mas de estos segundos: se marcan «⚠ hace X».
     public int DatosViejosSeg { get; set; } = 240;
 
-    public long CuotaAntiguaSeg => Math.Max(1, CuotaAntiguaMin) * 60L;
+    [JsonIgnore] public long CuotaAntiguaSeg => Math.Max(1, CuotaAntiguaMin) * 60L;
 
     /// Corrige valores imposibles (ficheros editados a mano o versiones viejas).
     public Umbrales Normalizar()
@@ -79,6 +81,8 @@ public sealed class Umbrales
         TempCpuCritico = Math.Max(TempCpuAtencion, T(TempCpuCritico, 97, 125));
         TempDiscoAtencion = T(TempDiscoAtencion, 60, 100);
         TempDiscoCritico = Math.Max(TempDiscoAtencion, T(TempDiscoCritico, 70, 100));
+        ColgadosAtencion = Math.Clamp(ColgadosAtencion, 1, 10000);
+        ColgadosCritico = Math.Max(ColgadosAtencion, Math.Clamp(ColgadosCritico, 1, 10000));
         DiscoLibreCriticoPct = P(DiscoLibreCriticoPct, 10);
         DiscoLibreAtencionPct = Math.Max(DiscoLibreCriticoPct, P(DiscoLibreAtencionPct, 20));
         DiscoLibreCriticoGb = double.IsFinite(DiscoLibreCriticoGb) && DiscoLibreCriticoGb >= 0 ? DiscoLibreCriticoGb : 15;

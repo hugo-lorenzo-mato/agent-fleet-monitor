@@ -63,11 +63,24 @@ class CuotaSh(unittest.TestCase):
         (carpeta / nombre).write_text("\n".join(lineas) + "\n")
 
     @staticmethod
-    def evento(ts, *ventanas):
+    def evento(ts, *ventanas, plan=None, resets_at=None):
         rl = {}
         for clave, (pct, minutos) in zip(("primary", "secondary"), ventanas):
-            rl[clave] = {"used_percent": pct, "window_minutes": minutos, "resets_at": AHORA + 3600}
+            r = resets_at if resets_at is not None else AHORA + 3600
+            rl[clave] = {"used_percent": pct, "window_minutes": minutos, "resets_at": r}
+        if plan is not None:
+            rl["plan_type"] = plan
         return json.dumps({"timestamp": ts, "payload": {"rate_limits": rl}})
+
+    def poner_auth_codex(self, email="yo@example.com", plan="promax", account_id="acc-A"):
+        import base64
+        payload = {"email": email, "https://api.openai.com/auth": {"chatgpt_plan_type": plan}}
+        b64 = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+        carpeta = self.home / ".codex"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        (carpeta / "auth.json").write_text(json.dumps({
+            "tokens": {"id_token": f"hdr.{b64}.sig", "account_id": account_id}
+        }))
 
     def test_codex_solo_cinco_horas_no_se_copia_como_semanal(self):
         self.rollout([self.evento("2026-12-07T12:00:00Z", (91, 300))])
@@ -106,6 +119,49 @@ class CuotaSh(unittest.TestCase):
         self.assertEqual(sesiones_leidas["claude"], 1)
         self.assertEqual(sesiones_leidas["claude_activas"], 1)
         self.assertEqual(sesiones_leidas["claude_agentes"], 1)
+
+    def test_codex_filtra_por_cuenta_antes_de_cortar_a_20(self):
+        self.poner_auth_codex(email="a@example.com", plan="promax", account_id="acc-A")
+        # 1 rollout propio antiguo + 22 rollouts mas recientes de otra cuenta.
+        self.rollout([
+            json.dumps({"type": "session_meta", "payload": {"creator_account_id": "acc-A"}}),
+            self.evento(iso(AHORA - 600), (12, 10080), plan="promax"),
+        ], nombre="rollout-propio.jsonl")
+        propio = self.home / ".codex" / "sessions" / "2026" / "12" / "07" / "rollout-propio.jsonl"
+        os.utime(propio, (AHORA - 600, AHORA - 600))
+        for i in range(22):
+            nombre = f"rollout-ajeno-{i:02d}.jsonl"
+            self.rollout([
+                json.dumps({"type": "session_meta", "payload": {"creator_account_id": "acc-B"}}),
+                self.evento(iso(AHORA - 60 + i), (88, 10080), plan="promax"),
+            ], nombre=nombre)
+        cuota = self.ejecutar()["codex"]["cuota"]
+        self.assertIsNotNone(cuota)
+        self.assertEqual(cuota["pct"], 12)
+
+    def test_codex_rollout_mixto_filtra_por_plan_y_descarta_5h_caducada(self):
+        self.poner_auth_codex(email="a@example.com", plan="promax", account_id="acc-A")
+        self.rollout([
+            json.dumps({"type": "session_meta", "payload": {"creator_account_id": "acc-A"}}),
+            # Evento anterior de otro plan: debe ignorarse.
+            self.evento(iso(AHORA - 10), (66, 10080), plan="pro"),
+            # Ventana de 5 h caducada anterior al evento mas reciente de promax.
+            self.evento(iso(AHORA - 7200), (98, 300), plan="promax", resets_at=AHORA - 3600),
+            # Evento mas reciente de promax (sin secondary 5h).
+            self.evento(iso(AHORA - 30), (3, 10080), plan="promax"),
+        ], nombre="rollout-mixto.jsonl")
+        cuota = self.ejecutar()["codex"]["cuota"]
+        self.assertEqual(cuota["pct"], 3)
+        self.assertEqual(cuota["plan"], "promax")
+        self.assertIsNone(cuota["cinco"], "una 5h caducada anterior al ultimo evento no debe arrastrarse")
+
+    def test_recursos_ps1_no_sobrescribe_dk(self):
+        import re
+        texto = (RAIZ / "recursos.ps1").read_text(encoding="utf-8")
+        asignaciones = re.findall(r"^\s*\$dk\s*=", texto, flags=re.MULTILINE)
+        self.assertEqual(len(asignaciones), 1, "recursos.ps1 no debe reutilizar la variable $dk")
+        self.assertIn("$discoLee = [long]$dk.DiskReadBytesPersec", texto)
+        self.assertIn("$discoEsc = [long]$dk.DiskWriteBytesPersec", texto)
 
 
 # ---------------------------------------------------------------------------
@@ -313,6 +369,18 @@ class Recolector(unittest.TestCase):
         self.assertEqual(eqs["Movil"]["acceso"], "sin acceso")
         self.assertEqual(eqs["Movil"]["sonda"], "omitida")
 
+    def test_codex_sin_correo_conserva_cuota_local_sin_fusionar(self):
+        ubu = ubuntu(codex={"at": AHORA - 60, "pct": 65, "reset": AHORA + 86400, "ventana_min": 10080, "cinco": None, "plan": "pro"})
+        ubu["codex"]["email"] = None
+        ubu["codex"]["plan"] = "pro"
+        self.poner("asus", RECURSOS, ubu)
+        eqs, _ = self.ejecutar([{"nombre": "Asus", "tailscale": "", "ssh": "asus"}])
+        cx = eqs["Asus"]["codex"]
+        self.assertIsNotNone(cx)
+        self.assertIsNone(cx["email"])
+        self.assertEqual(cx["plan"], "pro")
+        self.assertEqual(cx["semanal"]["pct"], 65)
+
 
 # ---------------------------------------------------------------------------
 # consulta.py
@@ -336,6 +404,18 @@ class Consulta(unittest.TestCase):
         self.assertEqual(self.c.quota(servicio, "claude", AHORA), "↺")
         mixto = {"semanal": {"pct": 95, "at": AHORA, "reset": AHORA - 60}, "cinco": {"pct": 30, "at": AHORA}}
         self.assertEqual(self.c.quota(mixto, "claude", AHORA), "30% 5h")
+
+    def test_modelo_no_tapa_cuota_general_y_se_nombra_si_va_solo(self):
+        con_general = {
+            "semanal": {"pct": 78, "at": AHORA},
+            "modelos": [{"nombre": "Fable", "pct": 100, "at": AHORA - 7200}],
+        }
+        self.assertEqual(self.c.quota(con_general, "claude", AHORA), "78%")
+        solo_modelo = {
+            "semanal": None,
+            "modelos": [{"nombre": "Fable", "pct": 100, "at": AHORA}],
+        }
+        self.assertEqual(self.c.quota(solo_modelo, "claude", AHORA), "100% Fable")
 
     def test_cloud_status_tolera_tareas_null(self):
         respuesta = mock.Mock(stdout=json.dumps({"tasks": [None, {"status": "completed"}], "cursor": None}))

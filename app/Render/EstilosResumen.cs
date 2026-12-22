@@ -48,6 +48,8 @@ internal sealed record InfoEquipo(
     public bool EsAgente => Analisis.EsEquipoConAgentes(Q);
     /// Medicion en marcha (patron «midiendo» de equipos.json) segun la lectura actual.
     public bool Midiendo { get; init; }
+    /// Limite por modelo de Claude en umbral de atencion y por encima de la cuota general.
+    public CuotaDom? ModeloAviso { get; init; }
 }
 
 internal static class SeleccionResumen
@@ -88,12 +90,22 @@ internal static class SeleccionResumen
         string? recursos = null;
         if (cn.Recursos == ModoRecursos.Siempre && q.Recursos is { } r && problemas.Count == 0)
             recursos = $"CPU {Formato.Pct(r.Cpu)} · RAM {Formato.Pct(r.RamPct)}";
+        long lim = c.Umbrales.CuotaAntiguaSeg;
+        var cl = cn.Claude ? Analisis.PeorClaude(q.Claude, c.Ahora, cn.Cinco, lim) : null;
+        var cx = cn.Codex ? Analisis.PeorCodex(q.Codex, c.Ahora, cn.Cinco, lim) : null;
+        CuotaDom? modeloAviso = null;
+        if (cn.Claude && Analisis.PeorModeloClaude(q.Claude, c.Ahora, lim) is { } mod
+            && mod.UsadoRedondeado >= c.Umbrales.CuotaAtencion
+            && (cl is null || cl.Value.Reiniciada || mod.Pct > cl.Value.Pct)
+            && !(mod.Viejo && cn.DatosAntiguos == ModoAntiguos.Ocultar))
+            modeloAviso = mod;
         return new InfoEquipo(q, online, q.SshFallando, sev,
             problemas.FirstOrDefault()?.Corto, Math.Max(0, problemas.Count - 1),
-            cn.Claude ? Analisis.PeorClaude(q.Claude, c.Ahora, cn.Cinco) : null,
-            cn.Codex ? Analisis.PeorCodex(q.Codex, c.Ahora, cn.Cinco) : null,
-            activas, abiertas, agentes, recursos)
-        { Midiendo = online && !q.SshFallando && Analisis.Midiendo(q, c.Datos, c.Ahora, c.Umbrales.DatosViejosSeg) };
+            cl, cx, activas, abiertas, agentes, recursos)
+        {
+            Midiendo = online && !q.SshFallando && Analisis.Midiendo(q, c.Datos, c.Ahora, c.Umbrales.DatosViejosSeg),
+            ModeloAviso = modeloAviso,
+        };
     }
 
     /// «⚠ hace 12 min» si los datos son viejos o la ultima lectura fallo.

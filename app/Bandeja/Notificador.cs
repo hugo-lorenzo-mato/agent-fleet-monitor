@@ -5,13 +5,13 @@ using System.Runtime.InteropServices;
 namespace PanelEquipos;
 
 /// Globos de Windows a partir de los MISMOS avisos que ve la ficha: solo para
-/// causas nuevas (transicion), nunca para datos antiguos, y con memoria
-/// acotada al ciclo anterior (no crece durante toda la ejecucion).
+/// causas nuevas o escaladas de gravedad (Atencion -> Critico), nunca para
+/// datos antiguos, y sin repetir el globo si una cuota envejece y luego se
+/// refresca antes del reinicio.
 internal sealed class Notificador
 {
     readonly NotifyIcon _icono;
-    HashSet<string> _anteriores = new();
-    bool _primera = true;
+    readonly Dictionary<string, Severidad> _anteriores = new();
 
     public Notificador(NotifyIcon icono) => _icono = icono;
 
@@ -22,22 +22,28 @@ internal sealed class Notificador
     public void Procesar(ResultadoAvisos r, bool globos)
     {
         var actuales = r.Activos.Where(Notificable).ToList();
-        var claves = actuales.Select(a => a.Clave).ToHashSet();
-        var nuevos = actuales.Where(a => !_anteriores.Contains(a.Clave)).ToList();
-        _anteriores = claves;
-        bool primera = _primera;
-        _primera = false;
+        var nuevos = actuales
+            .Where(a => !_anteriores.TryGetValue(a.Clave, out var prev) || a.Severidad > prev)
+            .ToList();
+        // Conservamos las claves presentes en Todos (aunque ahora sean antiguas) para no
+        // repetir un globo si la cuota se refresca antes de reiniciarse.
+        var vigentes = r.Todos.Select(a => a.Clave).ToHashSet();
+        foreach (var k in _anteriores.Keys.Where(k => !vigentes.Contains(k)).ToList())
+            _anteriores.Remove(k);
+        foreach (var a in actuales)
+            _anteriores[a.Clave] = _anteriores.TryGetValue(a.Clave, out var prev) && prev > a.Severidad ? prev : a.Severidad;
+
         if (!globos || nuevos.Count == 0) return;
-        // Al arrancar, un solo globo de resumen si hay varias causas.
-        if (primera && nuevos.Count > 1)
+        if (nuevos.Count > 1)
         {
-            _icono.ShowBalloonTip(8000, r.Encabezado, string.Join(" · ", nuevos.Take(3).Select(a => a.Titulo)), ToolTipIcon.Warning);
+            _icono.ShowBalloonTip(8000, r.Encabezado, string.Join(" · ", nuevos.Take(3).Select(a => a.Titulo)),
+                nuevos.Any(a => a.Severidad == Severidad.Critico) ? ToolTipIcon.Error : ToolTipIcon.Warning);
             return;
         }
-        var a = nuevos[0];
-        string texto = PanelEquipos.Texto.Lista(a.Afectados.Count > 0 ? a.Afectados : new[] { a.Equipo }) + " · " + a.Detalle;
-        _icono.ShowBalloonTip(8000, a.Titulo, texto.Length > 200 ? texto[..200] : texto,
-            a.Severidad == Severidad.Critico ? ToolTipIcon.Error : ToolTipIcon.Warning);
+        var a0 = nuevos[0];
+        string texto = PanelEquipos.Texto.Lista(a0.Afectados.Count > 0 ? a0.Afectados : new[] { a0.Equipo }) + " · " + a0.Detalle;
+        _icono.ShowBalloonTip(8000, a0.Titulo, texto.Length > 200 ? texto[..200] : texto,
+            a0.Severidad == Severidad.Critico ? ToolTipIcon.Error : ToolTipIcon.Warning);
     }
 }
 
@@ -54,17 +60,26 @@ internal sealed class IconoBandeja : IDisposable
 
     public IconoBandeja(NotifyIcon icono) => _icono = icono;
 
-    /// Peor cuota vigente (frescas primero) de toda la flota.
-    public static CuotaDom? PeorCuota(Estado? e, long ahora)
+    /// Peores cuotas vigentes (frescas primero entre cuentas) respetando Contenido y Umbrales.
+    public static (CuotaDom? peor, CuotaDom? claude, CuotaDom? codex) PeoresCuotas(
+        Estado? e, long ahora, Contenido? contenido = null, Umbrales? umbrales = null)
     {
-        if (e is null) return null;
-        var todas = e.Equipos.SelectMany(q => new[] { Analisis.PeorClaude(q.Claude, ahora), Analisis.PeorCodex(q.Codex, ahora) });
-        return PiezasBarra.PeorDeFlota(todas);
+        if (e is null) return (null, null, null);
+        var cn = contenido ?? new Contenido();
+        long lim = (umbrales ?? new Umbrales()).CuotaAntiguaSeg;
+        var eqs = e.Equipos.Where(q => cn.Desconectados || Analisis.EnLinea(q)).ToList();
+        var cl = cn.Claude ? PiezasBarra.PeorDeFlota(eqs.Select(q => Analisis.PeorClaude(q.Claude, ahora, cn.Cinco, lim))) : null;
+        var cx = cn.Codex ? PiezasBarra.PeorDeFlota(eqs.Select(q => Analisis.PeorCodex(q.Codex, ahora, cn.Cinco, lim))) : null;
+        var peor = PiezasBarra.PeorDeFlota(new[] { cl, cx });
+        return (peor, cl, cx);
     }
 
-    public void Poner(Estado? e, ResultadoAvisos avisos, bool gris)
+    public static CuotaDom? PeorCuota(Estado? e, long ahora, Contenido? contenido = null, Umbrales? umbrales = null) =>
+        PeoresCuotas(e, ahora, contenido, umbrales).peor;
+
+    public void Poner(Estado? e, ResultadoAvisos avisos, bool gris, Contenido? contenido = null, Umbrales? umbrales = null)
     {
-        var peor = gris ? null : PeorCuota(e, Formato.Ahora);
+        var (peor, cl, cx) = gris ? (null, null, null) : PeoresCuotas(e, Formato.Ahora, contenido, umbrales);
         int n;
         try { n = GetSystemMetricsForDpi(49 /* SM_CXSMICON */, Flotante.DpiBarra()); }
         catch (EntryPointNotFoundException) { n = 16; }
@@ -77,8 +92,7 @@ internal sealed class IconoBandeja : IDisposable
         if (_h != IntPtr.Zero) DestroyIcon(_h);
         _h = h;
 
-        string tip = gris ? "Agent Fleet Monitor" : $"Agent Fleet Monitor · {avisos.Encabezado}";
-        _icono.Text = tip.Length > 63 ? tip[..63] : tip;
+        _icono.Text = EstadoIcono.Tooltip(cl, cx, avisos, gris);
     }
 
     /// Fondo segun la cuota (y como minimo el color de la severidad de los

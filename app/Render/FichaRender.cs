@@ -101,6 +101,7 @@ internal sealed class FichaRender
     {
         l.Zonas.Clear();
         l.ZonasMenu.Clear();
+        l.ZonasTip.Clear();
         int ancho = Ancho(l);
         int izq = l.S(16), der = ancho - l.S(16);
         l.FondoTexto = Formato.Fondo;
@@ -178,8 +179,11 @@ internal sealed class FichaRender
         var r = new Rectangle(derecha - w, y + (fTit.Height - h) / 2, w, h);
         if (l.Pinta)
         {
-            l.RedondeadoConBorde(Formato.Boton, Formato.Borde, r, l.S(6));
-            l.FondoTexto = Formato.Boton;
+            bool hov = !apagado && l.EnHover(r);
+            Color bg = hov ? Formato.Atenuar(Formato.Texto, Formato.Boton, 0.08) : Formato.Boton;
+            Color bd = hov ? Formato.Atenuar(Formato.Texto, Formato.Borde, 0.22) : Formato.Borde;
+            l.RedondeadoConBorde(bg, bd, r, l.S(6));
+            l.FondoTexto = bg;
             l.Texto(t, f, apagado ? Formato.Tenue : Formato.Texto, r.X + l.S(8), r.Y + l.S(4));
             l.FondoTexto = Formato.Fondo;
         }
@@ -230,10 +234,12 @@ internal sealed class FichaRender
             var rt = new Rectangle(x, y + pad, medidas[i], hTab);
             if (l.Pinta)
             {
-                if (act) l.Redondeado(Formato.PestanaActiva, rt, l.S(6));
-                l.FondoTexto = act ? Formato.PestanaActiva : Formato.Tarjeta;
+                bool hov = !act && l.EnHover(rt);
+                Color bgTab = act ? Formato.PestanaActiva : hov ? Formato.Atenuar(Formato.PestanaActiva, Formato.Tarjeta, 0.55) : Formato.Tarjeta;
+                if (act || hov) l.Redondeado(bgTab, rt, l.S(6));
+                l.FondoTexto = bgTab;
                 int xt = rt.X + l.S(10);
-                l.Texto(lbl, fT, act ? Formato.Texto : Formato.Tenue, xt, rt.Y + l.S(5));
+                l.Texto(lbl, fT, act || hov ? Formato.Texto : Formato.Tenue, xt, rt.Y + l.S(5));
                 if (badge is int bn)
                 {
                     Color ac = Formato.PorSeveridad(Avisos.Maxima);
@@ -576,9 +582,9 @@ internal sealed class FichaRender
         int xDatos = der - pad;
         int xFinCols = xDatos - wDatos;
 
-        var activas = new List<(string id, string hdr, double peso)> { ("equipo", "EQUIPO", 28) };
-        if (Contenido.Claude) activas.Add(("claude", "CLAUDE", 18));
-        if (Contenido.Codex) activas.Add(("codex", "CODEX", 18));
+        var activas = new List<(string id, string hdr, double peso)> { ("equipo", "EQUIPO", 26) };
+        if (Contenido.Claude) activas.Add(("claude", "CLAUDE · USADO", 19));
+        if (Contenido.Codex) activas.Add(("codex", "CODEX · USADO", 19));
         if (Contenido.Sesiones) activas.Add(("sesiones", "SESIONES", 13));
         if (Contenido.Recursos != ModoRecursos.Nunca) activas.Add(("sistema", "SISTEMA", 23));
 
@@ -626,9 +632,9 @@ internal sealed class FichaRender
             int yv = l.YEnBase(fV, yBase);
             int yp = l.YEnBase(fP, yBase);
             if (colPos.TryGetValue("claude", out var cCl))
-                CeldaCuota(l, Analisis.PeorClaude(q.Claude, Ahora, Contenido.Cinco), cCl.x, yv, yp, fV, fP, cCl.ancho);
+                CeldaCuota(l, "Claude", q.Claude?.Plan, Analisis.PeorClaude(q.Claude, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg), cCl.x, yv, yp, fV, fP, cCl.ancho, yr, hRow);
             if (colPos.TryGetValue("codex", out var cCx))
-                CeldaCuota(l, Analisis.PeorCodex(q.Codex, Ahora, Contenido.Cinco), cCx.x, yv, yp, fV, fP, cCx.ancho);
+                CeldaCuota(l, "Codex", q.Codex?.Plan, Analisis.PeorCodex(q.Codex, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg), cCx.x, yv, yp, fV, fP, cCx.ancho, yr, hRow);
             if (colPos.TryGetValue("sesiones", out var cSe))
             {
                 var ses = Analisis.SesionesVivas(q, Datos, Ahora, Umbrales.DatosViejosSeg);
@@ -659,7 +665,7 @@ internal sealed class FichaRender
         return y + hTotal + l.S(8);
     }
 
-    void CeldaCuota(Lienzo l, CuotaDom? d, int x, int yv, int yp, Font fV, Font fP, int w)
+    void CeldaCuota(Lienzo l, string servicio, string? plan, CuotaDom? d, int x, int yv, int yp, Font fV, Font fP, int w, int yr, int hRow)
     {
         if (d is not { } v || Formato.Cifra(v, Contenido.DatosAntiguos) is not string t)
         {
@@ -667,6 +673,7 @@ internal sealed class FichaRender
             return;
         }
         l.Texto(t, fV, Formato.ColorCifra(v, false, Formato.Tarjeta), x, yv, w, corta: true);
+        l.Tip(new Rectangle(x, yr, w, hRow), TooltipVentana(servicio, plan, v, null));
     }
 
     // ---- Tarjeta 3C completa ---------------------------------------------------
@@ -856,9 +863,12 @@ internal sealed class FichaRender
         if (l.Pinta)
         {
             var ant = l.FondoTexto;
-            l.RedondeadoConBorde(Formato.Boton, Formato.Borde, rs, l.S(5));
-            l.FondoTexto = Formato.Boton;
-            l.Texto("ssh", f, Formato.Tenue, rs.X + l.S(7), rs.Y + l.S(2));
+            bool hov = l.EnHover(rs);
+            Color bg = hov ? Formato.Atenuar(Formato.Texto, Formato.Boton, 0.08) : Formato.Boton;
+            Color bd = hov ? Formato.Atenuar(Formato.Texto, Formato.Borde, 0.22) : Formato.Borde;
+            l.RedondeadoConBorde(bg, bd, rs, l.S(5));
+            l.FondoTexto = bg;
+            l.Texto("ssh", f, hov ? Formato.Texto : Formato.Tenue, rs.X + l.S(7), rs.Y + l.S(2));
             l.FondoTexto = ant;
         }
         string alias = q.SshAlias!;
@@ -871,20 +881,33 @@ internal sealed class FichaRender
     {
         var ses = Analisis.SesionesVivas(q, Datos, Ahora, Umbrales.DatosViejosSeg);
         bool lecturaViva = ses != null;
+        var vCl = Contenido.Claude && q.Claude is { } cl0 ? FiltrarVentanas(Analisis.VentanasClaude(cl0, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg)) : new();
+        var vCx = Contenido.Codex && q.Codex is { } cx0 ? FiltrarVentanas(Analisis.VentanasCodex(cx0, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg)) : new();
+        // Ranuras alineadas entre Claude y Codex dentro de la tarjeta: 5h y 7d caen en la misma columna.
+        bool hay5h = vCl.Any(d => d.EsCinco) || vCx.Any(d => d.EsCinco);
+        bool hay7d = vCl.Any(d => d.Etiqueta == "7d") || vCx.Any(d => d.Etiqueta == "7d");
+        var modelos = vCl.Where(d => d.EsModelo).Select(d => d.Etiqueta).Distinct().ToList();
+
         if (Contenido.Claude && q.Claude is { } cl)
-            y = FilaCuota(l, "Claude", Formato.Claude, cl.Email, Analisis.Comparten(Datos, q, true),
-                Analisis.VentanasClaude(cl, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg),
+            y = FilaCuota(l, "Claude", Formato.Claude, cl.Email, cl.Plan, Analisis.Comparten(Datos, q, true),
+                vCl, hay5h, hay7d, modelos,
                 lecturaViva, ses?.Claude ?? 0, ses?.ClaudeActivas ?? 0, ses?.ClaudeAgentes ?? 0, izq, der, y,
-                ses?.ClaudeOlvidadas ?? 0, ses?.ClaudeOlvidadaS ?? 0, HistCuotas?.Agota("Claude", cl.Email, cl.Semanal, Ahora));
+                ses?.ClaudeOlvidadas ?? 0, ses?.ClaudeOlvidadaS ?? 0, HistCuotas?.Agota("Claude", cl.Email, cl.Semanal, Ahora, q.Nombre));
         if (Contenido.Codex && q.Codex is { } cx)
-            y = FilaCuota(l, "Codex", Formato.Codex, cx.Email, Analisis.Comparten(Datos, q, false),
-                Analisis.VentanasCodex(cx, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg),
+            y = FilaCuota(l, "Codex", Formato.Codex, cx.Email, cx.Plan, Analisis.Comparten(Datos, q, false),
+                vCx, hay5h, hay7d, modelos,
                 lecturaViva, ses?.Codex ?? 0, ses?.CodexActivas ?? 0, ses?.CodexAgentes ?? 0, izq, der, y,
-                ses?.CodexOlvidadas ?? 0, ses?.CodexOlvidadaS ?? 0, HistCuotas?.Agota("Codex", cx.Email, cx.Semanal, Ahora));
+                ses?.CodexOlvidadas ?? 0, ses?.CodexOlvidadaS ?? 0, HistCuotas?.Agota("Codex", cx.Email, cx.Semanal, Ahora, q.Nombre));
         return y;
     }
 
-    int FilaCuota(Lienzo l, string servicio, Color colSvc, string? email, List<string> otros, List<CuotaDom> ventanas,
+    List<CuotaDom> FiltrarVentanas(List<CuotaDom> ventanas) =>
+        Contenido.DatosAntiguos == ModoAntiguos.Ocultar
+            ? ventanas.Where(d => !d.Viejo).ToList()
+            : ventanas;
+
+    int FilaCuota(Lienzo l, string servicio, Color colSvc, string? email, string? plan, List<string> otros,
+        List<CuotaDom> ventanas, bool hay5h, bool hay7d, List<string> modelosTarjeta,
         bool lecturaViva, int sesiones, int activas, int agentes, int izq, int der, int y,
         int olvidadas, long olvidadaS, long? agota)
     {
@@ -892,39 +915,85 @@ internal sealed class FichaRender
         l.Linea(Formato.LineaSuave, izq, y, der, y);
         y += l.S(7);
 
-        // Derecha: 5h XX% · 7d YY% · modelos [+ chip «hace X h» si hay datos antiguos]
-        var vals = new List<(string t, Font f, Color c, bool chip)>();
+        // Derecha: «usado» + ranuras alineadas (5h, 7d, modelos) con barra fina debajo [+ chip edad].
+        int gapSlot = l.S(10), hBar = Math.Max(2, l.S(3));
+        int w5h = hay5h ? Math.Max(l.Ancho("5h", fMi) + l.S(6) + l.Ancho("~100%", fNum), l.Ancho("5h", fMi) + l.S(4) + l.Ancho("reinic.", fP)) : 0;
+        int w7d = hay7d ? Math.Max(l.Ancho("7d", fMi) + l.S(6) + l.Ancho("~100%", fNum), l.Ancho("7d", fMi) + l.S(4) + l.Ancho("reinic.", fP)) : 0;
+
+        var ranuras = new List<(string et, int w, CuotaDom? d)>();
+        if (hay5h) ranuras.Add(("5h", w5h, ventanas.Where(z => z.EsCinco).Select(z => (CuotaDom?)z).FirstOrDefault()));
+        if (hay7d) ranuras.Add(("7d", w7d, ventanas.Where(z => z.Etiqueta == "7d").Select(z => (CuotaDom?)z).FirstOrDefault()));
+        foreach (var nm in modelosTarjeta)
+        {
+            var dm = ventanas.Where(z => z.EsModelo && z.Etiqueta == nm).Select(z => (CuotaDom?)z).FirstOrDefault();
+            int wm = Math.Max(l.Ancho(nm, fMi) + l.S(6) + l.Ancho("~100%", fNum), l.Ancho(nm, fMi) + l.S(4) + l.Ancho("reinic.", fP));
+            ranuras.Add((nm, wm, dm));
+        }
+        // Si todas las ranuras de la fila estan vacias, no reservar ancho innecesario.
+        bool hayAlguna = ranuras.Any(z => z.d != null);
         long? edadVieja = null;
         foreach (var d in ventanas)
-        {
-            if (d.Viejo && Contenido.DatosAntiguos == ModoAntiguos.Ocultar) continue;
-            if (vals.Count > 0) vals.Add((" · ", fP, Formato.Gris, false));
-            string etiqueta = d.EsCinco ? "5h" : d.Etiqueta;
-            if (d.Reiniciada) { vals.Add(($"{etiqueta} ↺", fNum, Formato.Tenue, false)); continue; }
-            Color c = Formato.PorPorcentaje(d.Pct);
-            if (d.Viejo) { c = Formato.Atenuar(c, Formato.Tarjeta, 0.62); edadVieja ??= d.At; }
-            vals.Add(($"{etiqueta} {(d.Viejo ? "~" : "")}{Formato.Pct(d.Pct)}", fNum, c, false));
-        }
-        if (edadVieja is long av) vals.Add((PanelEquipos.Texto.Hace(av, Ahora), fMi, Formato.Amarillo, true));
+            if (d.Viejo && !d.Reiniciada && d.At is long at)
+                edadVieja = edadVieja is long e0 ? Math.Min(e0, at) : at;
 
-        int totalW = vals.Sum(z => z.chip ? l.S(8) + l.Ancho(z.t, z.f) + l.S(12) : l.Ancho(z.t, z.f));
-        int xv = der - totalW;
+        string? chipEdad = edadVieja is long av ? PanelEquipos.Texto.Hace(av, Ahora) : null;
+        int wChip = chipEdad is null ? 0 : l.S(8) + l.Ancho(chipEdad, fMi) + l.S(12);
+        const string lblUsado = "usado";
+        int wUsado = hayAlguna ? l.Ancho(lblUsado, fMi) + l.S(8) : 0;
+        int wRanuras = hayAlguna ? ranuras.Sum(z => z.w) + gapSlot * Math.Max(0, ranuras.Count - 1) : 0;
+        int totalW = hayAlguna ? wUsado + wRanuras + wChip : l.Ancho("sin dato", fP);
+
         int yBaseFila = l.BaseEnCentro(fN, y + fN.Height / 2);
-        foreach (var (t, f, c, chip) in vals)
+        int yBar = y + fN.Height + l.S(1);
+        if (hayAlguna)
         {
-            if (chip)
+            int xv = der - totalW;
+            l.Texto(lblUsado, fMi, Formato.Tenue, xv, l.YEnBase(fMi, yBaseFila));
+            xv += wUsado;
+            for (int i = 0; i < ranuras.Count; i++)
+            {
+                var (et, sw, domOpt) = ranuras[i];
+                if (domOpt is { } d)
+                {
+                    l.Texto(et, fMi, Formato.Tenue, xv, l.YEnBase(fMi, yBaseFila));
+                    if (d.Reiniciada)
+                    {
+                        l.Texto("reinic.", fP, Formato.Tenue, xv + sw, l.YEnBase(fP, yBaseFila), derecha: true);
+                        l.Redondeado(Formato.Linea, new Rectangle(xv, yBar, sw, hBar), l.S(1));
+                    }
+                    else
+                    {
+                        Color c = Formato.ColorCifra(d, false, Formato.Tarjeta);
+                        string val = $"{(d.Viejo ? "~" : "")}{d.UsadoRedondeado}%";
+                        l.Texto(val, fNum, c, xv + sw, l.YEnBase(fNum, yBaseFila), derecha: true);
+                        l.Redondeado(Formato.Linea, new Rectangle(xv, yBar, sw, hBar), l.S(1));
+                        if (d.UsadoRedondeado > 0)
+                        {
+                            int fw = Math.Clamp((int)Math.Round(sw * d.UsadoRedondeado / 100.0), l.S(2), sw);
+                            l.Redondeado(c, new Rectangle(xv, yBar, fw, hBar), l.S(1));
+                        }
+                    }
+                    l.Tip(new Rectangle(xv - l.S(2), y - l.S(2), sw + l.S(4), fN.Height + hBar + l.S(5)),
+                        TooltipVentana(servicio, plan, d, d.Etiqueta == "7d" ? agota : null));
+                }
+                xv += sw + (i < ranuras.Count - 1 ? gapSlot : 0);
+            }
+            if (chipEdad != null)
             {
                 xv += l.S(8);
-                int ch = f.Height + l.S(4);
-                xv += l.Pastilla(t, f, c, Formato.Atenuar(Formato.Amarillo, Formato.Tarjeta, 0.16), xv, y + (fN.Height - ch) / 2, l.S(6), l.S(2), l.S(4));
-            }
-            else
-            {
-                l.Texto(t, f, c, xv, l.YEnBase(f, yBaseFila));
-                xv += l.Ancho(t, f);
+                int ch = fMi.Height + l.S(4);
+                int cwChip = l.Pastilla(chipEdad, fMi, Formato.Amarillo, Formato.Atenuar(Formato.Amarillo, Formato.Tarjeta, 0.16),
+                    xv, y + (fN.Height - ch) / 2, l.S(6), l.S(2), l.S(4));
+                var edades = ventanas.Where(z => z.Viejo && !z.Reiniciada && z.At is long)
+                    .Select(z => $"{z.Etiqueta}: {PanelEquipos.Texto.Hace(z.At!.Value, Ahora)}");
+                l.Tip(new Rectangle(xv, y - l.S(2), cwChip, fN.Height + l.S(4)),
+                    "Dato antiguo (> " + Umbrales.CuotaAntiguaMin + " min)\n" + string.Join("\n", edades));
             }
         }
-        if (vals.Count == 0) l.Texto("sin dato", fP, Formato.Tenue, der, l.YEnBase(fP, yBaseFila), derecha: true);
+        else
+        {
+            l.Texto("sin dato", fP, Formato.Tenue, der, l.YEnBase(fP, yBaseFila), derecha: true);
+        }
 
         // Izquierda: servicio + correo + compartida
         l.Texto(servicio, fF, colSvc, izq, l.YEnBase(fF, yBaseFila));
@@ -947,17 +1016,18 @@ internal sealed class FichaRender
         }
         else
         {
-            string correo = email ?? "cuenta desconocida";
+            string correo = email ?? "cuenta local";
             int wc = l.Ancho(correo, fN);
             l.Texto(correo, fN, Formato.Texto, xe, l.YEnBase(fN, yBaseFila), Math.Min(wc + 2, maxEmailW), corta: true);
             if (shared.Length > 0 && wc + l.S(8) < maxEmailW)
                 l.Texto(shared, fP, Formato.Tenue, xe + wc, l.YEnBase(fP, yBaseFila), maxEmailW - wc, corta: true);
         }
+        if (!string.IsNullOrWhiteSpace(plan))
+            l.Tip(new Rectangle(izq, y - l.S(2), l.S(60) + maxEmailW, fN.Height + l.S(4)),
+                $"{servicio} · plan {plan}");
 
-        // Segunda linea: sesiones a la izquierda + reinicio a la derecha
-        // Altura fija (la de la pastilla «N trabajando») y una sola linea base para todo:
-        // con pastilla o sin ella la fila mide lo mismo y los textos quedan alineados.
-        y += fN.Height + l.S(3);
+        // Segunda linea: sesiones a la izquierda + queda % · reinicio [+ prevision si cabe] a la derecha
+        y += fN.Height + hBar + l.S(4);
         int hPill = fMi.Height + 2 * l.S(1);
         int hLinea = Math.Max(fP.Height, hPill);
         int yT = l.YEnBase(fP, l.BaseEnCentro(fP, y + hLinea / 2));
@@ -989,26 +1059,75 @@ internal sealed class FichaRender
             xFin += l.Ancho(m, fP);
         }
 
-        // Derecha: reinicio y, si a este ritmo se agota antes, cuando.
+        // Derecha (de derecha a izquierda, sin invadir xFin): reinicio, «queda X%» y prevision solo si cabe.
         string rein = Reinicio(ventanas);
-        string prev = "";
-        if (agota is long ta)
+        var dom = Analisis.Peor(ventanas);
+        string queda = "";
+        Color colQueda = Formato.Tenue;
+        if (dom is { Reiniciada: false, EsModelo: false } dg)
         {
-            string cuando = PanelEquipos.Texto.DiaHora(ta, Ahora);
-            prev = $"a este ritmo, se agota {cuando}";
-            int wRein = rein.Length > 0 ? l.Ancho(" · " + rein, fP) : 0;
-            if (xFin + l.S(16) + l.Ancho(prev, fP) + wRein > der) prev = $"se agota {cuando}";
+            queda = $"queda {dg.QuedaRedondeado}%" + (dg.EsCinco ? " (5h)" : "");
+            if (dg.UsadoRedondeado >= 70)
+                colQueda = Formato.Atenuar(Formato.ColorCifra(dg, false, Formato.Tarjeta), Formato.Tarjeta, 0.9);
         }
         int xr = der;
-        if (rein.Length > 0)
+        int margenMin = xFin + l.S(12);
+        if (rein.Length > 0 && xr - l.Ancho(rein, fP) >= margenMin)
         {
             l.Texto(rein, fP, Formato.Tenue, xr, yT, derecha: true);
             xr -= l.Ancho(rein, fP);
-            if (prev.Length > 0) { l.Texto(" · ", fP, Formato.Gris, xr, yT, derecha: true); xr -= l.Ancho(" · ", fP); }
         }
-        if (prev.Length > 0)
-            l.Texto(prev, fP, Formato.Atenuar(Formato.Naranja, Formato.Tarjeta, 0.85), xr, yT, Math.Max(l.S(40), xr - xFin - l.S(12)), derecha: true, corta: true);
+        else if (rein.Length > 0 && xr > margenMin + l.S(30))
+        {
+            int wDisp = xr - margenMin;
+            l.Texto(rein, fP, Formato.Tenue, xr, yT, wDisp, derecha: true, corta: true);
+            xr = margenMin;
+        }
+
+        int wSep = l.Ancho(" · ", fP);
+        if (queda.Length > 0)
+        {
+            int wQ = l.Ancho(queda, fP) + (xr < der ? wSep : 0);
+            if (xr - wQ >= margenMin)
+            {
+                if (xr < der) { l.Texto(" · ", fP, Formato.Gris, xr, yT, derecha: true); xr -= wSep; }
+                l.Texto(queda, fP, colQueda, xr, yT, derecha: true);
+                xr -= l.Ancho(queda, fP);
+            }
+        }
+        if (agota is long ta)
+        {
+            string cuando = PanelEquipos.Texto.DiaHora(ta, Ahora);
+            string larga = $"a este ritmo, se agota {cuando}";
+            string corta = $"se agota {cuando}";
+            int sepExtra = xr < der ? wSep : 0;
+            string? elegida = xr - sepExtra - l.Ancho(larga, fP) >= margenMin ? larga
+                            : xr - sepExtra - l.Ancho(corta, fP) >= margenMin ? corta : null;
+            if (elegida != null)
+            {
+                if (xr < der) { l.Texto(" · ", fP, Formato.Gris, xr, yT, derecha: true); xr -= wSep; }
+                l.Texto(elegida, fP, Formato.Atenuar(Formato.Naranja, Formato.Tarjeta, 0.85), xr, yT, derecha: true);
+            }
+        }
         return y + hLinea + l.S(6);
+    }
+
+    string TooltipVentana(string servicio, string? plan, CuotaDom d, long? agota)
+    {
+        string cab = servicio + (string.IsNullOrWhiteSpace(plan) ? "" : $" ({plan})");
+        string nom = d.EsCinco ? "Ventana de 5 h" : d.Etiqueta == "7d" ? "Ventana semanal (7d)" : $"Límite de modelo {d.Etiqueta}";
+        var lineas = new List<string> { $"{cab} · {nom}" };
+        if (d.Reiniciada)
+            lineas.Add("Reinicio cumplido · pendiente de nueva lectura");
+        else
+            lineas.Add($"{d.UsadoRedondeado}% usado · queda {d.QuedaRedondeado}% libre");
+        if (d.At is long at)
+            lineas.Add($"Leído {PanelEquipos.Texto.Hace(at, Ahora)}" + (d.Viejo ? $" (dato antiguo > {Umbrales.CuotaAntiguaMin} min)" : ""));
+        if (d.Reset is long r && r > Ahora)
+            lineas.Add($"Reinicio: {PanelEquipos.Texto.Cuando(r, Ahora)} ({PanelEquipos.Texto.Falta(r - Ahora)})");
+        if (agota is long ta)
+            lineas.Add($"Previsión: a este ritmo se agota {PanelEquipos.Texto.DiaHora(ta, Ahora)}");
+        return string.Join("\n", lineas);
     }
 
     string Reinicio(List<CuotaDom> ventanas)
@@ -1016,9 +1135,10 @@ internal sealed class FichaRender
         var c5 = ventanas.FirstOrDefault(z => z.EsCinco);
         var sm = ventanas.FirstOrDefault(z => z.Etiqueta == "7d");
         bool hay5 = ventanas.Any(z => z.EsCinco), hay7 = ventanas.Any(z => z.Etiqueta == "7d");
+        if (hay5 && !c5.Reiniciada && c5.UsadoRedondeado >= 70 && c5.Reset is long r5 && r5 > Ahora)
+            return $"reinicio {PanelEquipos.Texto.Cuando(r5, Ahora)} (5h)"
+                + (hay7 && !sm.Reiniciada && sm.Reset is long r7 && r7 > Ahora ? $" · {PanelEquipos.Texto.Cuando(r7, Ahora)} (7d)" : "");
         if (hay7 && sm.Reiniciada) return "semanal reiniciada · pendiente de lectura";
-        if (hay5 && !c5.Reiniciada && c5.Pct >= 70 && c5.Reset is long r5 && r5 > Ahora)
-            return $"reinicio {PanelEquipos.Texto.Cuando(r5, Ahora)} (5h)" + (hay7 && sm.Reset is long r7 ? $" · {PanelEquipos.Texto.Cuando(r7, Ahora)} (7d)" : "");
         return hay7 && sm.Reset is long r && r > Ahora ? $"reinicio {PanelEquipos.Texto.Cuando(r, Ahora)}" : "";
     }
 
@@ -1114,8 +1234,11 @@ internal sealed class FichaRender
                 var rip = new Rectangle(xs[2], yt - l.S(1), wip, hip);
                 if (l.Pinta)
                 {
-                    l.RedondeadoConBorde(Formato.Boton, Formato.Borde, rip, l.S(5));
-                    l.FondoTexto = Formato.Boton;
+                    bool hov = l.EnHover(rip);
+                    Color bg = hov ? Formato.Atenuar(Formato.Texto, Formato.Boton, 0.08) : Formato.Boton;
+                    Color bd = hov ? Formato.Atenuar(Formato.Texto, Formato.Borde, 0.22) : Formato.Borde;
+                    l.RedondeadoConBorde(bg, bd, rip, l.S(5));
+                    l.FondoTexto = bg;
                     l.Texto(ip, fNp, Formato.Texto, rip.X + l.S(6), rip.Y + l.S(2));
                     l.FondoTexto = Formato.Tarjeta;
                 }

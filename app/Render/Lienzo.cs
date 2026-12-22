@@ -8,6 +8,9 @@ internal readonly record struct Zona(Rectangle Rect, Action Accion);
 /// Zona con menu contextual (clic derecho): un equipo o un aviso.
 internal readonly record struct ZonaMenu(Rectangle Rect, string Tipo, string Id);
 
+/// Zona con tooltip explicativo al pasar el raton.
+internal readonly record struct ZonaTip(Rectangle Rect, string Texto);
+
 /// Metricas reales de tinta (medidas sobre el renderizado GDI de "H0") para
 /// alinear distintas fuentes por su linea base real y centrar opticamente.
 internal readonly record struct MetricaFuente(int Top, int Base, int CapH);
@@ -129,6 +132,17 @@ internal sealed class Lienzo
     public Color FondoTexto { get; set; }
     public List<Zona> Zonas { get; } = new();
     public List<ZonaMenu> ZonasMenu { get; } = new();
+    public List<ZonaTip> ZonasTip { get; } = new();
+    /// Posicion actual del raton en coordenadas cliente (solo al pintar en pantalla).
+    public Point? Hover { get; set; }
+
+    public bool EnHover(Rectangle r)
+    {
+        if (Hover is not Point p) return false;
+        r.Offset(0, DesplazamientoY);
+        if (RecorteZonas is Rectangle rec) r = Rectangle.Intersect(r, rec);
+        return r.Width > 0 && r.Height > 0 && r.Contains(p);
+    }
 
     /// Desplazamiento vertical aplicado a las zonas (contenido con scroll) y
     /// recorte de las zonas a la parte visible.
@@ -253,6 +267,15 @@ internal sealed class Lienzo
         r.Offset(0, DesplazamientoY);
         if (RecorteZonas is Rectangle rec) r = Rectangle.Intersect(r, rec);
         if (r.Width > 0 && r.Height > 0) ZonasMenu.Add(new ZonaMenu(r, tipo, id));
+    }
+
+    /// Registra una zona con tooltip explicativo.
+    public void Tip(Rectangle r, string texto)
+    {
+        if (G is null || string.IsNullOrEmpty(texto)) return;
+        r.Offset(0, DesplazamientoY);
+        if (RecorteZonas is Rectangle rec) r = Rectangle.Intersect(r, rec);
+        if (r.Width > 0 && r.Height > 0) ZonasTip.Add(new ZonaTip(r, texto));
     }
 
     /// Linea quebrada fina (mini-graficas).

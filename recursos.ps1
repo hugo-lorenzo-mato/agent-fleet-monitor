@@ -1,4 +1,4 @@
-# Panel de equipos - sonda de Windows. Se ejecuta en cada equipo con
+﻿# Panel de equipos - sonda de Windows. Se ejecuta en cada equipo con
 # powershell -EncodedCommand y escribe UN objeto JSON en stdout:
 # CPU, RAM, GPU, disco C: (espacio y actividad), red, temperaturas, tiempo encendido,
 # nodo de salida de Tailscale y si la distro de WSL esta en marcha. Solo lectura; no arranca WSL.
@@ -19,9 +19,11 @@ $d = Get-CimInstance Win32_LogicalDisk | Where-Object DeviceID -eq 'C:'
 $dk = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
 # La primera muestra de un proceso nuevo puede venir a cero (PercentIdleTime 0
 # sin lecturas ni escrituras): seria un falso «E/S 100 %», se descarta.
-$esActivo = $null
+$esActivo = $null; $discoLee = $null; $discoEsc = $null
 if ($dk -and -not ($dk.PercentIdleTime -eq 0 -and $dk.DiskReadBytesPersec -eq 0 -and $dk.DiskWriteBytesPersec -eq 0)) {
   $esActivo = [int](100 - [math]::Min(100, $dk.PercentIdleTime))
+  $discoLee = [long]$dk.DiskReadBytesPersec
+  $discoEsc = [long]$dk.DiskWriteBytesPersec
 }
 $nics = @(Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface |
   Where-Object { $_.Name -notmatch 'Tailscale|WireGuard|vEthernet|Loopback|isatap|Teredo' })
@@ -111,9 +113,9 @@ $discoT = $null
 $nsSt = 'root/Microsoft/Windows/Storage'
 $pa = Get-CimInstance -Namespace $nsSt MSFT_Partition -Filter "DriveLetter='C'" -OperationTimeoutSec 5 | Select-Object -First 1
 if ($pa -and $null -ne $pa.DiskNumber) {
-  $dk = @(Get-CimInstance -Namespace $nsSt MSFT_Disk -Filter "Number=$([int]$pa.DiskNumber)" -OperationTimeoutSec 5)
-  if ($dk.Count -eq 1) {
-    $rc = @(Get-CimAssociatedInstance -InputObject $dk[0] -ResultClassName MSFT_StorageReliabilityCounter -OperationTimeoutSec 5)
+  $discoSt = @(Get-CimInstance -Namespace $nsSt MSFT_Disk -Filter "Number=$([int]$pa.DiskNumber)" -OperationTimeoutSec 5)
+  if ($discoSt.Count -eq 1) {
+    $rc = @(Get-CimAssociatedInstance -InputObject $discoSt[0] -ResultClassName MSFT_StorageReliabilityCounter -OperationTimeoutSec 5)
     if ($rc.Count -eq 1 -and $rc[0].Temperature -gt 0 -and $rc[0].Temperature -lt 100) { $discoT = [int]$rc[0].Temperature }
   }
 }
@@ -159,8 +161,8 @@ try {
   disco_libre= if ($d -and $d.Size) { Redondo ($d.FreeSpace / 1GB) } else { $null }
   encendido_s= if ($o) { [int]((Get-Date) - $o.LastBootUpTime).TotalSeconds } else { $null }
   disco_activo = $esActivo
-  disco_lee  = if ($dk) { [long]$dk.DiskReadBytesPersec } else { $null }
-  disco_esc  = if ($dk) { [long]$dk.DiskWriteBytesPersec } else { $null }
+  disco_lee  = $discoLee
+  disco_esc  = $discoEsc
   red_rx     = $rx
   red_tx     = $tx
   red_bw     = $bw

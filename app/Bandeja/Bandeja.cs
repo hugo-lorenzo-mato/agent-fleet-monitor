@@ -448,7 +448,7 @@ internal sealed class Bandeja : ApplicationContext
         PonerIcono();
     }
 
-    void PonerIcono() => _dibujoIcono.Poner(_datos, _avisos, gris: _datos is null);
+    void PonerIcono() => _dibujoIcono.Poner(_datos, _avisos, gris: _datos is null, _ajustes.Contenido, _ajustes.Umbrales);
 
     /// Guarda el historial de cuotas como mucho cada 5 min (o al salir).
     void GuardarHistorial(bool forzar)

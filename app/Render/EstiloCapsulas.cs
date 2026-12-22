@@ -67,24 +67,32 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             ? new[] { DisposicionBarra.UnaFila, DisposicionBarra.DosFilas, DisposicionBarra.Compacta }
             : new[] { c.Disposicion };
 
-        (DisposicionBarra d, List<int> mostrar) plan = (orden[^1], new List<int>());
+        (DisposicionBarra d, List<int> mostrar, bool leyenda) plan = (orden[^1], new List<int>(), false);
+        bool hayAgentes = items.Any(it => it.EsAgente) && (c.Contenido.Claude || c.Contenido.Codex);
         foreach (var d in orden)
         {
             var med = AjustarEscalaDosFilas(l.Medidor(), c, d);
-            var v = QueCabe(med, c, Medidas(med, c, p, d), items, max);
-            plan = (d, v);
+            var mm = Medidas(med, c, p, d);
+            // Leyenda global «% usado»: solo si caben TODOS los equipos con ella (nunca empuja a «+N»).
+            if (hayAgentes)
+            {
+                var conLey = QueCabe(med, c, mm, items, max, conLeyenda: true);
+                if (conLey.Count == items.Count) { plan = (d, conLey, true); break; }
+            }
+            var v = QueCabe(med, c, mm, items, max, conLeyenda: false);
+            plan = (d, v, false);
             if (v.Count == items.Count) break;
         }
         var lUso = AjustarEscalaDosFilas(l, c, plan.d);
         var m = Medidas(lUso, c, p, plan.d);
-        int ancho = Pintar(lUso, c, m, items, plan.mostrar);
+        int ancho = Pintar(lUso, c, m, items, plan.mostrar, plan.leyenda);
         return new Size(ancho, m.Alto);
     }
 
     /// Equipos que caben, con los que tienen avisos primero (ver PiezasBarra.Elegir).
-    List<int> QueCabe(Lienzo med, ContextoResumen c, M m, List<InfoEquipo> items, int max)
+    List<int> QueCabe(Lienzo med, ContextoResumen c, M m, List<InfoEquipo> items, int max, bool conLeyenda)
     {
-        int x = Chips(med, c, m, m.PadM);
+        int x = Chips(med, c, m, m.PadM, conLeyenda);
         var anchos = items.Select(it => Capsula(med, c, m, it, 0)).ToList();
         int Total(List<int> sel, int ocultos)
         {
@@ -95,20 +103,20 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         return PiezasBarra.Elegir(items, Total, max);
     }
 
-    int Pintar(Lienzo l, ContextoResumen c, M m, List<InfoEquipo> items, List<int> mostrar)
+    int Pintar(Lienzo l, ContextoResumen c, M m, List<InfoEquipo> items, List<int> mostrar, bool conLeyenda)
     {
         var p = m.P;
         l.FondoTexto = p.Fondo;
         if (items.Count == 0)
         {
-            int xc = Chips(l, c, m, m.PadM);
+            int xc = Chips(l, c, m, m.PadM, false);
             string msg = c.Datos is null ? (c.Error != null ? "Sin datos" : "Leyendo…") : "Sin equipos con agentes";
             Color col = c.Datos is null && c.Error != null ? p.Sev(Severidad.Critico) : p.Tenue;
             l.Texto(msg, m.Lbl, col, xc + m.PadX, l.YCentrado(m.Lbl, m.Alto / 2));
             return xc + m.PadX + l.Ancho(msg, m.Lbl) + m.PadX + m.PadM;
         }
 
-        int x = Chips(l, c, m, m.PadM);
+        int x = Chips(l, c, m, m.PadM, conLeyenda);
         foreach (int i in mostrar)
             x += Capsula(l, c, m, items[i], x) + m.Gap;
         if (mostrar.Count < items.Count)
@@ -116,8 +124,8 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         return x - m.Gap + m.PadM;
     }
 
-    /// Chips globales a la izquierda: antigüedad («⚠ hace 12 min») y avisos.
-    static int Chips(Lienzo l, ContextoResumen c, M m, int x)
+    /// Chips globales a la izquierda: antigüedad («⚠ hace 12 min»), avisos y leyenda «% usado».
+    static int Chips(Lienzo l, ContextoResumen c, M m, int x, bool conLeyenda)
     {
         var p = m.P;
         if (SeleccionResumen.MarcaAntiguedad(c) is string viejo)
@@ -128,7 +136,25 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             string t = m.Comp ? $"{n}" : PanelEquipos.Texto.Plural(n, "aviso", "avisos");
             x += Chip(l, m, t, p.Sev(c.Avisos.Maxima), x, punto: true) + m.Gap;
         }
+        if (conLeyenda)
+            x += LeyendaUsado(l, m, x) + m.Gap;
         return x;
+    }
+
+    static int LeyendaUsado(Lienzo l, M m, int x)
+    {
+        var p = m.P;
+        const string t = "% usado";
+        int px = l.S(7);
+        int w = px + l.Ancho(t, m.Tag) + px;
+        if (l.Pinta)
+        {
+            l.RedondeadoConBorde(p.CapBg, p.CapBd, new Rectangle(x, m.CapY, w, m.CapH), m.Radio);
+            l.FondoTexto = p.CapBg;
+            l.Texto(t, m.Tag, p.Tenue, x + px, l.YCentrado(m.Tag, m.CapY + m.CapH / 2));
+            l.FondoTexto = p.Fondo;
+        }
+        return w;
     }
 
     static int Chip(Lienzo l, M m, string t, Color ac, int x, bool punto = false)
@@ -300,7 +326,7 @@ internal sealed class EstiloCapsulas : IEstiloResumen
             if (d is not { } v) return;
             string? cifra = Formato.Cifra(v, c.Contenido.DatosAntiguos);
             if (cifra is null) return;
-            if (segs.Count > 0) segs.Add((m.Comp ? "  " : "  ", m.Lbl, Formato.Atenuar(p.Tenue, bg, 0.55)));
+            if (segs.Count > 0) segs.Add((m.Comp ? " " : "  ", m.Lbl, Formato.Atenuar(p.Tenue, bg, 0.55)));
             segs.Add(((m.Comp ? corta : etiqueta) + " ", m.Lbl, lc));
             segs.Add((cifra, m.Val, Formato.ColorCifra(v, p.Clara, bg)));
         }
@@ -308,10 +334,13 @@ internal sealed class EstiloCapsulas : IEstiloResumen
         Add("Codex", "Cx", p.Codex, it.Cx);
         if (segs.Count == 0) segs.Add(("—", m.Lbl, p.Tenue));
 
-        string? probTxt = it.Problema is string pt ? pt + (!m.Comp && it.ProblemasExtra > 0 ? $" +{it.ProblemasExtra}" : "") : it.RecursosTexto;
-        bool probEsAviso = it.Problema != null;
-        Color probFg = probEsAviso ? acento : p.Tenue;
-        Color probBg = probEsAviso ? Formato.Atenuar(acento, bg, p.Clara ? 0.18 : 0.24) : Formato.Atenuar(p.Txt, bg, 0.10);
+        string? modTxt = it.ModeloAviso is { } mod ? $"{mod.Etiqueta} {(mod.Viejo ? "~" : "")}{mod.UsadoRedondeado}%" : null;
+        string? probTxt = it.Problema is string pt ? pt + (!m.Comp && it.ProblemasExtra > 0 ? $" +{it.ProblemasExtra}" : "")
+                        : modTxt ?? it.RecursosTexto;
+        bool probEsAviso = it.Problema != null || modTxt != null;
+        Color modCol = it.ModeloAviso is { } mod2 ? Formato.ColorCifra(mod2, p.Clara, bg) : acento;
+        Color probFg = it.Problema != null ? acento : modTxt != null ? modCol : p.Tenue;
+        Color probBg = probEsAviso ? Formato.Atenuar(it.Problema != null ? acento : modCol, bg, p.Clara ? 0.18 : 0.24) : Formato.Atenuar(p.Txt, bg, 0.10);
         string? actTxt = it.Activas > 0
             ? (m.Comp ? $"{it.Activas}" : $"{it.Activas} trab.") + (it.Agentes > 0 ? $" +{it.Agentes}" : "")
             : it.Agentes > 0 ? $"+{it.Agentes} sub." : null;

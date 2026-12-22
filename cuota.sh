@@ -26,30 +26,56 @@ claude_vivo=$(jq -c . ~/.cache/claude-cuota.json 2>/dev/null)
 [ -z "$claude_vivo" ] && claude_vivo=null
 
 codex_cuenta=null
+codex_acc_id=""
+codex_plan=""
 if [ -f ~/.codex/auth.json ]; then
-  codex_cuenta=$(jq -c '.tokens.id_token // empty | split(".")[1] | gsub("-";"+") | gsub("_";"/")
-      | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson
-      | {email: (.email // null), plan: (.["https://api.openai.com/auth"].chatgpt_plan_type // null)}' \
+  IFS=$'\x1f' read -r codex_cuenta codex_acc_id codex_plan < <(jq -r '
+      (try ((.tokens.id_token // "") | split(".")[1] | gsub("-";"+") | gsub("_";"/")
+            | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson) catch {}) as $jwt
+      | {email: ($jwt.email // null), plan: ($jwt["https://api.openai.com/auth"].chatgpt_plan_type // null)} as $c
+      | [(if $c.email == null and $c.plan == null then "null" else ($c | tojson) end),
+         (.tokens.account_id // ""),
+         ($c.plan // "")] | join("\u001f")' \
       ~/.codex/auth.json 2>/dev/null)
   [ -z "$codex_cuenta" ] && codex_cuenta=null
 fi
 
 # Ultima cuota de Codex: registro de las sesiones de los ultimos 8 dias.
-# Se inspeccionan hasta 20 rollouts recientes para no perderla si hay subagentes
-# sin eventos rate_limits. Cada ventana se elige POR SEPARADO y por fecha
-# parseada (no por texto): la semanal solo si dura 7 d (10080 min, o > 300),
-# la de 5 h solo si dura 300 min. Nunca se copia la de 5 h como semanal.
+# Se inspeccionan hasta 20 rollouts recientes de la CUENTA ACTIVA para no
+# perderla si hay subagentes sin eventos rate_limits ni mezclar cuotas al
+# cambiar de cuenta:
+#   1) Antes de cortar a 20 ficheros se filtra por creator_account_id en la
+#      cabecera del rollout (si la cabecera lo trae y auth.json tiene account_id).
+#   2) Dentro de los eventos rate_limits se filtra tambien por plan_type (si
+#      auth.json informa plan y el evento trae plan_type), porque una sesion
+#      reanudada tras cambiar de cuenta puede mezclar eventos de dos planes.
+#   3) Cada ventana se elige POR SEPARADO y por fecha parseada: la semanal solo
+#      si dura 7 d (10080 min, o > 300), la de 5 h solo si dura 300 min. Si la
+#      de 5 h ya se reinicio y hay un evento posterior (p. ej. un plan sin
+#      ventana de 5 h), se descarta para no arrastrar un «5h ↺» fantasma.
 # Las lineas se leen una a una (fromjson?) para que una escritura a medias no
 # invalide el resto del registro.
 codex_rl=null
 if [ -d ~/.codex/sessions ]; then
-  mapfile -t files < <(find ~/.codex/sessions -name 'rollout-*.jsonl' -mmin -11520 -printf '%T@ %p\n' 2>/dev/null \
-                       | sort -rn | head -20 | cut -d' ' -f2-)
+  files=()
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [ -n "$codex_acc_id" ]; then
+      cab=
+      IFS= read -r -n 4096 cab <"$f" || [ -n "$cab" ] || continue
+      if [[ "$cab" == *'"creator_account_id"'* ]]; then
+        [[ "$cab" == *"\"creator_account_id\":\"$codex_acc_id\""* || "$cab" == *"\"creator_account_id\": \"$codex_acc_id\""* ]] || continue
+      fi
+    fi
+    files+=("$f")
+    [ "${#files[@]}" -ge 20 ] && break
+  done < <(find ~/.codex/sessions -name 'rollout-*.jsonl' -mmin -11520 -printf '%T@ %p\n' 2>/dev/null \
+           | sort -rn | cut -d' ' -f2-)
   if [ "${#files[@]}" -gt 0 ]; then
     codex_rl=$(grep -h '"rate_limits"' "${files[@]}" 2>/dev/null \
       | jq -R -c 'fromjson? | select(type == "object" and (.payload.rate_limits? | type) == "object")
                   | {ts: .timestamp, rl: .payload.rate_limits}' 2>/dev/null \
-      | jq -s -c '
+      | jq -s -c --arg plan "$codex_plan" --argjson now "$now" '
           def iso:
             if . == null then null
             elif type == "number" then (if . > 100000000000 then (. / 1000 | floor) else . end)
@@ -68,12 +94,18 @@ if [ -d ~/.codex/sessions ]; then
           def fraccion: (capture("\\.(?<f>[0-9]+)") // null) as $c | if $c == null then 0 else ("0." + $c.f | tonumber) end;
           def ventana($e): if $e == null then null else
             {at: $e.at, pct: ($e.w.used_percent // null), reset: ($e.w.resets_at // null | iso), ventana_min: ($e.w.window_minutes // null)} end;
-          map(select((.rl.limit_id // "codex") == "codex") | . + {at: (.ts | iso)} | select(.at != null)
-              | . + {ord: (.at + (if (.ts | type) == "string" then (.ts | fraccion) else 0 end))}) as $ev
+          ($plan | ascii_downcase) as $pl
+          | map(select((.rl.limit_id // "codex") == "codex")
+                | select($pl == "" or .rl.plan_type == null or ((.rl.plan_type | tostring | ascii_downcase) == $pl))
+                | . + {at: (.ts | iso)} | select(.at != null)
+                | . + {ord: (.at + (if (.ts | type) == "string" then (.ts | fraccion) else 0 end))}) as $ev
           | [ $ev[] | . as $e | ([$e.rl.primary, $e.rl.secondary][] | select(type == "object")) | {at: $e.at, ord: $e.ord, w: .} ] as $ws
           | ($ws | map(select((.w.window_minutes // 0) == 10080 or (.w.window_minutes // 0) > 300)) | max_by(.ord)) as $sem
-          | ($ws | map(select((.w.window_minutes // 0) == 300)) | max_by(.ord)) as $c5
+          | ($ws | map(select((.w.window_minutes // 0) == 300)) | max_by(.ord)) as $c5_raw
           | ($ev | max_by(.ord)) as $ult
+          | (if $c5_raw != null and $ult != null and $c5_raw.ord < $ult.ord
+                and (($c5_raw.w.resets_at // null | iso) as $r | $r != null and $r <= $now)
+             then null else $c5_raw end) as $c5
           | if $sem == null and $c5 == null then null else
               (ventana($sem) // {at: null, pct: null, reset: null, ventana_min: null})
               + {cinco: ventana($c5),

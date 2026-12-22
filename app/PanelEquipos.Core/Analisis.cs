@@ -3,14 +3,19 @@ namespace PanelEquipos;
 /// Una ventana de cuota ya interpretada: porcentaje, si el dato es antiguo y si
 /// su reinicio previsto ya se cumplio (pendiente de lectura nueva).
 public readonly record struct CuotaDom(
-    double Pct, bool Viejo, bool EsCinco, long? At, long? Reset, bool Reiniciada, string Etiqueta);
+    double Pct, bool Viejo, bool EsCinco, long? At, long? Reset, bool Reiniciada, string Etiqueta, bool EsModelo = false)
+{
+    public int UsadoRedondeado => Math.Clamp((int)Math.Round(Pct), 0, 100);
+    public int QuedaRedondeado => 100 - UsadoRedondeado;
+}
 
 /// Reglas comunes a la barra, la tira, la ficha, el icono, los avisos y el
 /// terminal (consulta.py replica estas mismas reglas):
-///   - un dato es antiguo si tiene mas de 1 h, venga de donde venga;
+///   - un dato es antiguo si tiene mas de 1 h (o el umbral configurado);
 ///   - un reinicio previsto ya cumplido no es antiguo pero tampoco vigente;
-///   - la cuota que manda es la mayor entre 5 h, semanal y limites por modelo
-///     (en empate, la de 5 h, que bloquea antes).
+///   - la cuota que manda es la mayor entre 5 h y semanal (en empate, la de
+///     5 h, que bloquea antes); un limite por modelo solo manda si no hay
+///     ventanas generales, para no tapar la cuota general de la cuenta.
 public static class Analisis
 {
     public const long Hora = 3600;
@@ -21,11 +26,11 @@ public static class Analisis
     public static bool Viejo(Ventana? v, long ahora, long limite = Hora) =>
         v is not null && !ReinicioCumplido(v, ahora) && v.At is long a && ahora - a > limite;
 
-    public static CuotaDom? Dom(Ventana? v, bool esCinco, string etiqueta, long ahora, long limite = Hora)
+    public static CuotaDom? Dom(Ventana? v, bool esCinco, string etiqueta, long ahora, long limite = Hora, bool esModelo = false)
     {
         if (v?.Pct is not double p) return null;
         bool rein = ReinicioCumplido(v, ahora);
-        return new CuotaDom(p, Viejo(v, ahora, limite), esCinco, v.At, v.Reset, rein, etiqueta);
+        return new CuotaDom(p, Viejo(v, ahora, limite), esCinco, v.At, v.Reset, rein, etiqueta, esModelo);
     }
 
     /// Todas las ventanas de Claude con dato (5 h, semanal y modelos con uso o recientes).
@@ -38,7 +43,7 @@ public static class Analisis
         foreach (var m in c.Modelos ?? new())
         {
             if (m is null) continue;
-            if (Dom(m.ComoVentana(), false, string.IsNullOrWhiteSpace(m.Nombre) ? "modelo" : m.Nombre, ahora, limite) is { } d
+            if (Dom(m.ComoVentana(), false, string.IsNullOrWhiteSpace(m.Nombre) ? "modelo" : m.Nombre, ahora, limite, esModelo: true) is { } d
                 && (d.Pct > 0 || !d.Viejo))
                 l.Add(d);
         }
@@ -54,22 +59,32 @@ public static class Analisis
         return l;
     }
 
-    /// La que manda entre varias: la mayor de las vigentes; si todas se
-    /// reiniciaron, una reiniciada (se muestra «↺», pendiente de lectura).
+    /// La que manda entre varias: la mayor de las ventanas generales (5 h / 7 d);
+    /// los limites por modelo solo mandan si no hay ninguna ventana general.
+    /// Si todas las de ese grupo se reiniciaron, devuelve una reiniciada («↺»).
     public static CuotaDom? Peor(IEnumerable<CuotaDom> ventanas)
     {
         var l = ventanas.ToList();
         if (l.Count == 0) return null;
-        var vivas = l.Where(z => !z.Reiniciada).ToList();
-        if (vivas.Count == 0) return l[0];
+        var generales = l.Where(z => !z.EsModelo).ToList();
+        var ambito = generales.Count > 0 ? generales : l;
+        var vivas = ambito.Where(z => !z.Reiniciada).ToList();
+        if (vivas.Count == 0) return ambito[0];
         return vivas.OrderByDescending(z => z.Pct).ThenByDescending(z => z.EsCinco ? 1 : 0).First();
     }
 
-    public static CuotaDom? PeorClaude(CuentaClaude? c, long ahora, bool incluirCinco = true) =>
-        Peor(VentanasClaude(c, ahora, incluirCinco));
+    public static CuotaDom? PeorClaude(CuentaClaude? c, long ahora, bool incluirCinco = true, long limite = Hora) =>
+        Peor(VentanasClaude(c, ahora, incluirCinco, limite));
 
-    public static CuotaDom? PeorCodex(CuentaCodex? x, long ahora, bool incluirCinco = true) =>
-        Peor(VentanasCodex(x, ahora, incluirCinco));
+    public static CuotaDom? PeorCodex(CuentaCodex? x, long ahora, bool incluirCinco = true, long limite = Hora) =>
+        Peor(VentanasCodex(x, ahora, incluirCinco, limite));
+
+    /// Limite por modelo vigente mas alto de Claude (p. ej. Fable al 100 %), o null.
+    public static CuotaDom? PeorModeloClaude(CuentaClaude? c, long ahora, long limite = Hora)
+    {
+        var modelos = VentanasClaude(c, ahora, incluirCinco: false, limite).Where(z => z.EsModelo && !z.Reiniciada).ToList();
+        return modelos.Count == 0 ? null : modelos.OrderByDescending(z => z.Pct).First();
+    }
 
     /// Antiguedad del estado entero (desde que lo genero el recolector).
     public static long EdadDatos(Estado? e, long ahora) => e is null || e.Generado <= 0 ? 0 : Math.Max(0, ahora - e.Generado);

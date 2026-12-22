@@ -24,6 +24,11 @@ internal sealed class Ficha : Flotante
     public event Action<string?, string?, Point>? MenuContextual;
 
     List<ZonaMenu> _zonasMenu = new();
+    List<ZonaTip> _zonasTip = new();
+    readonly ToolTip _tip = new() { InitialDelay = 350, ReshowDelay = 120, AutoPopDelay = 8000, ShowAlways = true };
+    string _tipActual = "";
+    Point? _hover;
+    int _hoverIdx = -1;
     Point _ultimoClic;
 
     bool _fija;
@@ -82,7 +87,29 @@ internal sealed class Ficha : Flotante
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        Cursor = EnZona(e.Location) ? Cursors.Hand : Fija ? Cursors.SizeAll : Cursors.Default;
+        int idx = Zonas.FindIndex(z => z.Rect.Contains(e.Location));
+        Cursor = idx >= 0 ? Cursors.Hand : Fija ? Cursors.SizeAll : Cursors.Default;
+        if (idx != _hoverIdx)
+        {
+            _hoverIdx = idx;
+            _hover = idx >= 0 ? e.Location : null;
+            Invalidate();
+        }
+        else if (idx >= 0) _hover = e.Location;
+
+        string tip = _zonasTip.LastOrDefault(z => z.Rect.Contains(e.Location)).Texto ?? "";
+        if (tip != _tipActual)
+        {
+            _tipActual = tip;
+            _tip.SetToolTip(this, tip);
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hoverIdx >= 0 || _hover != null) { _hoverIdx = -1; _hover = null; Invalidate(); }
+        if (_tipActual.Length > 0) { _tipActual = ""; _tip.SetToolTip(this, ""); }
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
@@ -280,7 +307,8 @@ internal sealed class Ficha : Flotante
                 if (AltoTotal() <= area.Height - margen) return;
             }
         }
-        // No cabe sin desplazarse: tamaño pedido (o el menor permitido) y rueda.
+        // No cabe sin desplazarse: restaurar el tamaño pedido y usar la rueda.
+        Zoom = ZoomPedido;
         R.Columnas = Math.Min(ColsMax(), Math.Min(3, nEqs));
     }
 
@@ -289,10 +317,11 @@ internal sealed class Ficha : Flotante
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Formato.Fondo);
-        var l = new Lienzo(g, Escala, Fuentes, Formato.Fondo);
+        var l = new Lienzo(g, Escala, Fuentes, Formato.Fondo) { Hover = _hover };
         var (cab, total) = R.Componer(l, _scroll, ClientSize.Height);
         Zonas = l.Zonas;
         _zonasMenu = l.ZonasMenu;
+        _zonasTip = l.ZonasTip;
         _altoCab = cab;
 
         // Barra de desplazamiento fina cuando el contenido no cabe.
@@ -331,5 +360,11 @@ internal sealed class Ficha : Flotante
         g.Clear(Formato.Fondo);
         R.Componer(new Lienzo(g, Escala, Fuentes, Formato.Fondo));
         return bmp;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _tip.Dispose();
+        base.Dispose(disposing);
     }
 }

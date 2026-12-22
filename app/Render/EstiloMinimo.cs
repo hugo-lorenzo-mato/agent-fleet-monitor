@@ -114,6 +114,7 @@ internal sealed class EstiloMinimo : IEstiloResumen
         }
         if (c.Contenido.Claude) Add("Claude", p.Claude, PiezasBarra.PeorDeFlota(eqs.Select(z => z.Cl)));
         if (c.Contenido.Codex) Add("Codex", p.Codex, PiezasBarra.PeorDeFlota(eqs.Select(z => z.Cx)));
+        if (segs.Count > 0) segs.Insert(0, ("Usado · ", fTag, p.Tenue));
         if (segs.Count == 0) segs.Add((c.Datos is null ? (c.Error != null ? "Sin datos" : "Leyendo…") : "Sin cuotas", fLbl, p.Tenue));
 
         int pad = l.S(10), d = l.S(7);
@@ -184,12 +185,12 @@ internal sealed class EstiloTablaCompacta : IEstiloResumen
         int AnchoCol(Lienzo lz, InfoEquipo it, List<(string t, Font f, Color col)> abajo) =>
             Math.Max(l.S(9) + lz.Ancho(Formato.Corto(it.Q.Nombre, 12), fNom), abajo.Sum(z => lz.Ancho(z.t, z.f)));
 
-        // Columna de leyenda a la izquierda: «Equipo» arriba y «Cl · Cx» abajo.
+        // Columna de leyenda a la izquierda: «% usado» arriba y «Cl · Cx» abajo.
         var leyenda = new List<(string t, Color col)>();
         if (c.Contenido.Claude) leyenda.Add(("Cl", p.Claude));
         if (c.Contenido.Claude && c.Contenido.Codex) leyenda.Add((" · ", p.Tenue));
         if (c.Contenido.Codex) leyenda.Add(("Cx", p.Codex));
-        const string titLey = "Equipo";
+        const string titLey = "% usado";
         int wLey = Math.Max(med.Ancho(titLey, fMicro), leyenda.Sum(z => med.Ancho(z.t, fLbl))) + l.S(2);
 
         int x0 = l.S(4);

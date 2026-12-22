@@ -117,8 +117,9 @@ internal sealed class PreferenciasForm : Form
         var (p, t) = Pagina("Barra");
         Casilla(t, "Mostrar el resumen en la barra de Windows", () => _a.Barra.Visible, v => _a.Barra.Visible = v);
         Combo(t, "Estilo", new[] { ("Cápsulas", EstiloBarra.Capsulas), ("Tabla compacta", EstiloBarra.TablaCompacta), ("Mínimo", EstiloBarra.Minimo) },
-            () => _a.Barra.Estilo, v => _a.Barra.Estilo = v);
-        Combo(t, "Disposición (cápsulas)", Disposiciones, () => _a.Barra.Disposicion, v => _a.Barra.Disposicion = v);
+            () => _a.Barra.Estilo, v => { _a.Barra.Estilo = v; Sincronizar(); });
+        var (lblDisp, cbDisp) = ComboConControles(t, "Disposición (cápsulas)", Disposiciones, () => _a.Barra.Disposicion, v => _a.Barra.Disposicion = v);
+        _sincronizar.Add(() => { bool on = _a.Barra.Estilo == EstiloBarra.Capsulas; lblDisp.Enabled = cbDisp.Enabled = on; });
         Combo(t, "Tamaño", new[] { ("Pequeño", Tamano.Pequeno), ("Normal", Tamano.Normal), ("Grande", Tamano.Grande) },
             () => _a.Barra.Tamano, v => _a.Barra.Tamano = v);
         Numero(t, "Ancho máximo (px, 0 = automático)", 0, 4000, 0, 20, () => _a.Barra.AnchoMaximo, v => _a.Barra.AnchoMaximo = (int)v);
@@ -131,8 +132,9 @@ internal sealed class PreferenciasForm : Form
         var (p, t) = Pagina("Tira flotante");
         Casilla(t, "Mostrar la tira flotante movible", () => _a.Tira.Visible, v => _a.Tira.Visible = v);
         Combo(t, "Estilo", new[] { ("Tabla clásica (v1)", EstiloTira.TablaClasica), ("Cápsulas", EstiloTira.Capsulas) },
-            () => _a.Tira.Estilo, v => _a.Tira.Estilo = v);
-        Combo(t, "Disposición (cápsulas)", Disposiciones, () => _a.Tira.Disposicion, v => _a.Tira.Disposicion = v);
+            () => _a.Tira.Estilo, v => { _a.Tira.Estilo = v; Sincronizar(); });
+        var (lblDisp, cbDisp) = ComboConControles(t, "Disposición (cápsulas)", Disposiciones, () => _a.Tira.Disposicion, v => _a.Tira.Disposicion = v);
+        _sincronizar.Add(() => { bool on = _a.Tira.Estilo == EstiloTira.Capsulas; lblDisp.Enabled = cbDisp.Enabled = on; });
         Combo(t, "Tamaño", Tamanos, () => _a.Tira.Tamano, v => _a.Tira.Tamano = v);
         Nota(t, "Se mueve arrastrándola; la posición se recuerda.");
         return p;
@@ -142,12 +144,13 @@ internal sealed class PreferenciasForm : Form
     {
         var (p, t) = Pagina("Ficha");
         Combo(t, "Estilo", new[] { ("Tarjetas", EstiloFicha.Tarjetas), ("Lista compacta", EstiloFicha.ListaCompacta) },
-            () => _a.Ficha.Estilo, v => _a.Ficha.Estilo = v);
+            () => _a.Ficha.Estilo, v => { _a.Ficha.Estilo = v; Sincronizar(); });
         Combo(t, "Tamaño", Tamanos, () => _a.Ficha.Tamano, v => _a.Ficha.Tamano = v);
         Combo(t, "Pestaña al abrir", new[] { ("Con agentes", "agentes"), ("Todos", "todos"), ("Avisos", "avisos"), ("Red / Tailscale", "red") },
             () => _a.Ficha.PestanaInicial, v => _a.Ficha.PestanaInicial = v);
-        Combo(t, "Columnas", new[] { ("Automático", 0), ("1", 1), ("2", 2), ("3", 3) },
+        var (lblCols, cbCols) = ComboConControles(t, "Columnas", new[] { ("Automático", 0), ("1", 1), ("2", 2), ("3", 3) },
             () => _a.Ficha.Columnas, v => _a.Ficha.Columnas = v);
+        _sincronizar.Add(() => { bool on = _a.Ficha.Estilo != EstiloFicha.ListaCompacta; lblCols.Enabled = cbCols.Enabled = on; });
         Casilla(t, "Ficha fija siempre encima de las demás ventanas", () => _a.Ficha.SiempreEncima, v => _a.Ficha.SiempreEncima = v);
         Nota(t, "Lo que no cabe a lo alto se desplaza con la rueda o el teclado. Esc cierra la ficha fija.");
         return p;
@@ -194,25 +197,27 @@ internal sealed class PreferenciasForm : Form
             controlesCuota.Add(lbl);
             controlesCuota.Add(num);
         }
-        NumCuota("Atención desde (%)", 1, 100, 1, () => U().CuotaAtencion, v => U().CuotaAtencion = v);
-        NumCuota("Crítico desde (%)", 1, 100, 1, () => U().CuotaCritico, v => U().CuotaCritico = v);
+        NumCuota("Atención desde (%)", 1, 100, 1, () => U().CuotaAtencion, v => { U().CuotaAtencion = v; if (U().CuotaCritico < v) { U().CuotaCritico = v; Sincronizar(); } });
+        NumCuota("Crítico desde (%)", 1, 100, 1, () => U().CuotaCritico, v => { U().CuotaCritico = v; if (U().CuotaAtencion > v) { U().CuotaAtencion = v; Sincronizar(); } });
         Numero(t, "Cuota antigua tras (min)", 5, 1440, 0, 5, () => U().CuotaAntiguaMin, v => U().CuotaAntiguaMin = (int)v);
         NumCuota("Antigua: Atención desde (%)", 1, 100, 1, () => U().CuotaAntiguaAtencion, v => U().CuotaAntiguaAtencion = v);
         _sincronizar.Add(() => { bool on = U().AvisarCuotas; foreach (var c in controlesCuota) c.Enabled = on; });
         Titulo(t, "Recursos");
-        Numero(t, "RAM/VRAM: Atención (%)", 1, 100, 0, 1, () => U().RamAtencion, v => U().RamAtencion = v);
-        Numero(t, "RAM/VRAM: Crítico (%)", 1, 100, 0, 1, () => U().RamCritico, v => U().RamCritico = v);
+        Numero(t, "RAM/VRAM: Atención (%)", 1, 100, 0, 1, () => U().RamAtencion, v => { U().RamAtencion = v; if (U().RamCritico < v) { U().RamCritico = v; Sincronizar(); } });
+        Numero(t, "RAM/VRAM: Crítico (%)", 1, 100, 0, 1, () => U().RamCritico, v => { U().RamCritico = v; if (U().RamAtencion > v) { U().RamAtencion = v; Sincronizar(); } });
         Numero(t, "CPU/GPU/E-S: Atención (%)", 1, 100, 0, 1, () => U().CargaAtencion, v => U().CargaAtencion = v);
         Numero(t, "Lecturas seguidas (carga)", 1, 10, 0, 1, () => U().LecturasCarga, v => U().LecturasCarga = (int)v);
-        Numero(t, "Temperatura GPU: Atención (°C)", 31, 129, 0, 1, () => U().TempGpuAtencion, v => U().TempGpuAtencion = v);
-        Numero(t, "Temperatura GPU: Crítico (°C)", 31, 129, 0, 1, () => U().TempGpuCritico, v => U().TempGpuCritico = v);
-        Numero(t, "Temperatura CPU: Atención (°C)", 31, 124, 0, 1, () => U().TempCpuAtencion, v => U().TempCpuAtencion = v);
-        Numero(t, "Temperatura CPU: Crítico (°C)", 31, 124, 0, 1, () => U().TempCpuCritico, v => U().TempCpuCritico = v);
-        Numero(t, "Temperatura disco: Atención (°C)", 31, 99, 0, 1, () => U().TempDiscoAtencion, v => U().TempDiscoAtencion = v);
-        Numero(t, "Temperatura disco: Crítico (°C)", 31, 99, 0, 1, () => U().TempDiscoCritico, v => U().TempDiscoCritico = v);
-        Numero(t, "Disco libre: Crítico (%)", 1, 100, 0, 1, () => U().DiscoLibreCriticoPct, v => U().DiscoLibreCriticoPct = v);
+        Numero(t, "Temperatura GPU: Atención (°C)", 31, 129, 0, 1, () => U().TempGpuAtencion, v => { U().TempGpuAtencion = v; if (U().TempGpuCritico < v) { U().TempGpuCritico = v; Sincronizar(); } });
+        Numero(t, "Temperatura GPU: Crítico (°C)", 31, 129, 0, 1, () => U().TempGpuCritico, v => { U().TempGpuCritico = v; if (U().TempGpuAtencion > v) { U().TempGpuAtencion = v; Sincronizar(); } });
+        Numero(t, "Temperatura CPU: Atención (°C)", 31, 124, 0, 1, () => U().TempCpuAtencion, v => { U().TempCpuAtencion = v; if (U().TempCpuCritico < v) { U().TempCpuCritico = v; Sincronizar(); } });
+        Numero(t, "Temperatura CPU: Crítico (°C)", 31, 124, 0, 1, () => U().TempCpuCritico, v => { U().TempCpuCritico = v; if (U().TempCpuAtencion > v) { U().TempCpuAtencion = v; Sincronizar(); } });
+        Numero(t, "Temperatura disco: Atención (°C)", 31, 99, 0, 1, () => U().TempDiscoAtencion, v => { U().TempDiscoAtencion = v; if (U().TempDiscoCritico < v) { U().TempDiscoCritico = v; Sincronizar(); } });
+        Numero(t, "Temperatura disco: Crítico (°C)", 31, 99, 0, 1, () => U().TempDiscoCritico, v => { U().TempDiscoCritico = v; if (U().TempDiscoAtencion > v) { U().TempDiscoAtencion = v; Sincronizar(); } });
+        Numero(t, "PowerShell colgados: Atención", 1, 10000, 0, 5, () => U().ColgadosAtencion, v => { U().ColgadosAtencion = (int)v; if (U().ColgadosCritico < (int)v) { U().ColgadosCritico = (int)v; Sincronizar(); } });
+        Numero(t, "PowerShell colgados: Crítico", 1, 10000, 0, 10, () => U().ColgadosCritico, v => { U().ColgadosCritico = (int)v; if (U().ColgadosAtencion > (int)v) { U().ColgadosAtencion = (int)v; Sincronizar(); } });
+        Numero(t, "Disco libre: Crítico (%)", 1, 100, 0, 1, () => U().DiscoLibreCriticoPct, v => { U().DiscoLibreCriticoPct = v; if (U().DiscoLibreAtencionPct < v) { U().DiscoLibreAtencionPct = v; Sincronizar(); } });
         Numero(t, "Disco libre: Crítico (GB)", 0, 10000, 0, 5, () => U().DiscoLibreCriticoGb, v => U().DiscoLibreCriticoGb = v);
-        Numero(t, "Disco libre: Atención (%)", 1, 100, 0, 1, () => U().DiscoLibreAtencionPct, v => U().DiscoLibreAtencionPct = v);
+        Numero(t, "Disco libre: Atención (%)", 1, 100, 0, 1, () => U().DiscoLibreAtencionPct, v => { U().DiscoLibreAtencionPct = v; if (U().DiscoLibreCriticoPct > v) { U().DiscoLibreCriticoPct = v; Sincronizar(); } });
         Titulo(t, "Conexión");
         Casilla(t, "Equipos desconectados cuentan como Atención", () => U().ContarDesconectados, v => U().ContarDesconectados = v);
         Numero(t, "Fallos SSH seguidos para avisar", 1, 10, 0, 1, () => U().LecturasSsh, v => U().LecturasSsh = (int)v);
@@ -275,8 +280,12 @@ internal sealed class PreferenciasForm : Form
         t.SetColumnSpan(c, 2);
     }
 
-    void Combo<T>(TableLayoutPanel t, string etiqueta, (string texto, T valor)[] opciones, Func<T> get, Action<T> set)
+    void Combo<T>(TableLayoutPanel t, string etiqueta, (string texto, T valor)[] opciones, Func<T> get, Action<T> set) =>
+        ComboConControles(t, etiqueta, opciones, get, set);
+
+    (Label, ComboBox) ComboConControles<T>(TableLayoutPanel t, string etiqueta, (string texto, T valor)[] opciones, Func<T> get, Action<T> set)
     {
+        var l = Etiqueta(etiqueta);
         var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
         foreach (var o in opciones) c.Items.Add(o.texto);
         c.SelectedIndexChanged += (_, _) =>
@@ -290,8 +299,9 @@ internal sealed class PreferenciasForm : Form
             var actual = get();
             c.SelectedIndex = Math.Max(0, Array.FindIndex(opciones, o => EqualityComparer<T>.Default.Equals(o.valor, actual)));
         });
-        t.Controls.Add(Etiqueta(etiqueta));
+        t.Controls.Add(l);
         t.Controls.Add(c);
+        return (l, c);
     }
 
     void Numero(TableLayoutPanel t, string etiqueta, decimal min, decimal max, int decimales, decimal paso, Func<double> get, Action<double> set) =>

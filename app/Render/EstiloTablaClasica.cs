@@ -33,11 +33,14 @@ internal sealed class EstiloTablaClasica : IEstiloResumen
         int[] ys = Enumerable.Range(0, filas.Count).Select(k => y0 + k * (hV + fila)).ToArray();
         int alto = y0 + filas.Count * hV + (filas.Count - 1) * fila + padY;
 
-        // Columna de etiquetas, con la cuenta atrás en la esquina libre.
+        // Columna de etiquetas, con la cuenta atrás y «usado» en la esquina libre.
         int x = padX;
         string cuenta = cn.CuentaAtras ? SeleccionResumen.CuentaAtras(c) : "";
-        int anchoEt = Math.Max(filas.Max(z => l.Ancho(z.et, fE)), l.Ancho(cuenta, fN));
-        l.Texto(cuenta, fN, Formato.Gris, x, padY);
+        string esquina = (cn.Claude || cn.Codex)
+            ? (cuenta.Length > 0 ? $"{cuenta} · usado" : "% usado")
+            : cuenta;
+        int anchoEt = Math.Max(filas.Max(z => l.Ancho(z.et, fE)), l.Ancho(esquina, fN));
+        l.Texto(esquina, fN, Formato.Gris, x, padY);
         for (int k = 0; k < filas.Count; k++)
             l.Texto(filas[k].et, fE, filas[k].col, x, l.YEnBase(fE, l.BaseEnCentro(fV, ys[k] + hV / 2)));
         x += anchoEt + hueco;

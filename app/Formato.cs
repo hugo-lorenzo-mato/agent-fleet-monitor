@@ -76,14 +76,21 @@ internal static class Formato
     public static Color BarraTenue(bool clara) => (clara ? BarraClaraCols : BarraOscuraCols)[4];
     public static Color BarraClaude(bool clara) => (clara ? BarraClaraCols : BarraOscuraCols)[5];
     public static Color BarraCodex(bool clara) => (clara ? BarraClaraCols : BarraOscuraCols)[6];
-    public static Color BarraPorPct(double pct, bool clara) => clara
-        ? (pct >= 85 ? PctClaro[0] : pct >= 70 ? PctClaro[1] : pct >= 50 ? PctClaro[2] : PctClaro[3])
-        : PorPorcentaje(pct);
+    public static Color BarraPorPct(double pct, bool clara)
+    {
+        double p = Math.Round(pct);
+        return clara
+            ? (p >= 85 ? PctClaro[0] : p >= 70 ? PctClaro[1] : p >= 50 ? PctClaro[2] : PctClaro[3])
+            : PorPorcentaje(p);
+    }
 
     /// Mismos tramos que la barra de Claude Code: verde < 50, amarillo 50-69,
-    /// naranja 70-84, rojo >= 85 (siempre sobre lo CONSUMIDO).
-    public static Color PorPorcentaje(double pct) =>
-        pct >= 85 ? Rojo : pct >= 70 ? Naranja : pct >= 50 ? Amarillo : Verde;
+    /// naranja 70-84, rojo >= 85 (siempre sobre lo CONSUMIDO redondeado).
+    public static Color PorPorcentaje(double pct)
+    {
+        double p = Math.Round(pct);
+        return p >= 85 ? Rojo : p >= 70 ? Naranja : p >= 50 ? Amarillo : Verde;
+    }
 
     /// Color de una severidad (Info en gris).
     public static Color PorSeveridad(Severidad? s, bool clara = false) => s switch
@@ -139,12 +146,13 @@ internal static class Formato
         Math.Clamp((int)(c.B * k + fondo.B * (1 - k)), 0, 255));
 
     /// Cifra de una cuota segun la preferencia de datos antiguos:
-    /// «45%», «~45%», «45% · 2 h», «↺» (reinicio cumplido, pendiente de lectura).
+    /// «45%», «~45%», «45%·2h», «100% Fable», «↺» (reinicio cumplido, pendiente de lectura).
     /// Devuelve null si el dato antiguo debe ocultarse.
     public static string? Cifra(CuotaDom d, ModoAntiguos modo, bool conCinco = true)
     {
         if (d.Reiniciada) return "↺";
-        string v = Pct(d.Pct) + (conCinco && d.EsCinco ? " 5h" : "");
+        string suf = d.EsModelo ? $" {d.Etiqueta}" : conCinco && d.EsCinco ? " 5h" : "";
+        string v = $"{d.UsadoRedondeado}%{suf}";
         if (!d.Viejo) return v;
         return modo switch
         {

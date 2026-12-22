@@ -33,14 +33,21 @@ public sealed class HistorialCuotas
 
     public static string Clave(string servicio, string correo) => $"{servicio}|{correo.Trim().ToLowerInvariant()}";
 
+    public static string? ClaveCuenta(string servicio, string? correo, string? equipo = null) =>
+        !string.IsNullOrWhiteSpace(correo) ? Clave(servicio, correo)
+        : !string.IsNullOrWhiteSpace(equipo) ? $"{servicio}|equipo:{equipo.Trim().ToLowerInvariant()}"
+        : null;
+
     /// Registra la semanal de cada cuenta del estado. Devuelve si cambio algo.
     public bool Registrar(Estado? e, long ahora)
     {
         bool cambio = false;
         foreach (var q in e?.Equipos ?? new())
         {
-            if (q.Claude is { Email: { Length: > 0 } c }) cambio |= Registrar(Clave("Claude", c), q.Claude.Semanal, ahora);
-            if (q.Codex is { Email: { Length: > 0 } x }) cambio |= Registrar(Clave("Codex", x), q.Codex.Semanal, ahora);
+            if (q.Claude is not null && ClaveCuenta("Claude", q.Claude.Email, q.Nombre) is string kc)
+                cambio |= Registrar(kc, q.Claude.Semanal, ahora);
+            if (q.Codex is not null && ClaveCuenta("Codex", q.Codex.Email, q.Nombre) is string kx)
+                cambio |= Registrar(kx, q.Codex.Semanal, ahora);
         }
         return Podar(ahora) | cambio;
     }
@@ -78,11 +85,11 @@ public sealed class HistorialCuotas
     }
 
     /// Cuando se agota la semanal de la cuenta a su ritmo reciente, si es antes del reinicio.
-    public long? Agota(string servicio, string? correo, Ventana? semanal, long ahora)
+    public long? Agota(string servicio, string? correo, Ventana? semanal, long ahora, string? equipo = null)
     {
-        if (string.IsNullOrWhiteSpace(correo) || semanal?.Reset is not long reset) return null;
+        if (ClaveCuenta(servicio, correo, equipo) is not string clave || semanal?.Reset is not long reset) return null;
         if (semanal.ReinicioCumplido || semanal.Reiniciado || semanal.Pct is not double pct || pct >= 100) return null;
-        if (!Series.TryGetValue(Clave(servicio, correo), out var s) || Math.Abs(s.Reset - reset) > 3600) return null;
+        if (!Series.TryGetValue(clave, out var s) || Math.Abs(s.Reset - reset) > 3600) return null;
         // La lectura actual manda aunque no se haya guardado (por el espaciado de 5 min).
         var muestras = s.Muestras;
         if (semanal.At is long at && (muestras.Count == 0 || at > muestras[^1].At))
