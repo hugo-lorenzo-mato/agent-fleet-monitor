@@ -292,7 +292,8 @@ class RecolectorMejoras(unittest.TestCase):
             echo "$host|$orden" >>"$dir/ssh.log"
             entrada=$(cat)
             case "$orden" in
-              powershell*) printf '%s\\n' "$entrada" >"$dir/$host.ps-guion"
+              powershell*) b64=$(printf '%s' "$orden" | sed -n "s/.*FromBase64String('\\([A-Za-z0-9+\\/=]*\\)').*/\\1/p")
+                           printf '%s' "$b64" | base64 -d | gunzip >"$dir/$host.ps-guion" 2>/dev/null
                            [ -f "$dir/$host.res" ] && cat "$dir/$host.res" || exit 255 ;;
               wsl.exe*)    printf '%s\\n' "$entrada" | grep '^PANEL_' >"$dir/$host.wsl-vars"
                            [ -f "$dir/$host.ubu" ] && cat "$dir/$host.ubu" || exit 255 ;;
@@ -421,12 +422,14 @@ class Accion(unittest.TestCase):
             #!/usr/bin/env bash
             while [ "$1" = "-o" ]; do shift 2; done
             echo "$1|$2" >>"{self.log}"
-            cat >"{self.base}/guion"
+            b64=$(printf '%s' "$2" | sed -n "s/.*FromBase64String('\\([A-Za-z0-9+\\/=]*\\)').*/\\1/p")
+            printf '%s' "$b64" | base64 -d | gunzip >"{self.base}/guion" 2>/dev/null
             echo '{{"ok":true,"colgados":3,"cerrados":7,"fallidos":0}}'
             """)
         ejecutable(self.base / "powershell", f"""\
             #!/usr/bin/env bash
-            cat >"{self.base}/guion-local"
+            b64=$(printf '%s' "$*" | sed -n "s/.*FromBase64String('\\([A-Za-z0-9+\\/=]*\\)').*/\\1/p")
+            printf '%s' "$b64" | base64 -d | gunzip >"{self.base}/guion-local" 2>/dev/null
             printf '#< CLIXML\\r\\n{{"ok":true,"colgados":0,"cerrados":0,"fallidos":0}}\\r\\n'
             """)
 
@@ -440,7 +443,7 @@ class Accion(unittest.TestCase):
         rc, datos = self.ejecutar("cerrar-colgados", "Otro PC", "3", "otro")
         self.assertEqual(rc, 0)
         self.assertEqual(datos["cerrados"], 7)
-        self.assertTrue(self.log.read_text().startswith("otro|powershell -NoProfile -NonInteractive -EncodedCommand "))
+        self.assertTrue(self.log.read_text().startswith("otro|powershell -NoProfile -NonInteractive -Command "))
         guion = (self.base / "guion").read_text()
         self.assertIn("function Get-ArbolColgados", guion)
         self.assertTrue(guion.startswith("$Maximo = 3\n"))
@@ -464,14 +467,15 @@ class Accion(unittest.TestCase):
 
     def test_el_vigilante_vence_antes_que_el_limite_local(self):
         texto = (RAIZ / "accion.sh").read_text(encoding="utf-8")
-        import base64
-        linea = next(l for l in texto.splitlines() if l.startswith("PS_BOOT="))
-        arranque = base64.b64decode(subprocess.run(["bash", "-c", linea + '\nprintf %s "$PS_BOOT"'],
-                                                   capture_output=True, text=True, check=True).stdout).decode("utf-16-le")
-        segundos = int(re.search(r"Start-Sleep -Seconds (\d+)", arranque).group(1))
+        segundos = int(re.search(r"^PS_WATCHDOG_S=(\d+)", texto, re.M).group(1))
         limite = int(re.search(r"^LIMITE_LOCAL=(\d+)", texto, re.M).group(1))
         self.assertLess(segundos, limite)
-        self.assertLess(arranque.find("Start-Sleep"), arranque.find("ReadToEnd"))
+        rc, _ = self.ejecutar("cerrar-colgados", "Otro PC", "3", "otro")
+        self.assertEqual(rc, 0)
+        orden = self.log.read_text().strip().split("|", 1)[1]
+        self.assertLess(orden.find("Start-Sleep"), orden.find("Invoke-Expression"))
+        self.assertNotIn("Console]::In", orden)
+        self.assertLess(len(orden), 8000)
 
 
 if __name__ == "__main__":

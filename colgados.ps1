@@ -34,7 +34,7 @@ function Get-ArbolColgados {
     if (-not $hijos.ContainsKey($k)) { $hijos[$k] = New-Object System.Collections.ArrayList }
     [void]$hijos[$k].Add($q)
   }
-  $firma = '-NoProfile\s+-NonInteractive\s+-EncodedCommand\s'
+  $firma = '-NoProfile\s+-NonInteractive\s+(?:-EncodedCommand\s|-Command\s+.*GZipStream)'
   $validos = @($colgados | Where-Object {
       $padre = $porId[[int]$_.ParentProcessId]
       [string]$_.CommandLine -match $firma -and $padre.SessionId -eq 0 -and
