@@ -25,13 +25,9 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EQUIPOS="${PANEL_EQUIPOS:-$DIR/equipos.json}"
 PS_EXE="${PANEL_PS_EXE:-/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe}"
 SSH_BIN="${PANEL_SSH:-ssh}"
-SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=3)
 LIMITE_LOCAL=60
-
-# Arranque minimo, como el de la sonda: lee el guion de stdin y un vigilante en otro runspace
-# mata el proceso a los 50 s pase lo que pase (antes del limite local de 60 s), para no dejar
-# un powershell colgado mas por culpa de la propia accion.
-PS_BOOT=$(printf '%s' '$w=[PowerShell]::Create().AddScript('"'"'Start-Sleep -Seconds 50; [Diagnostics.Process]::GetCurrentProcess().Kill()'"'"'); $null=$w.BeginInvoke(); $s=[Console]::In.ReadToEnd(); Invoke-Expression $s; [Console]::Out.Flush(); [Diagnostics.Process]::GetCurrentProcess().Kill()' | iconv -t UTF-16LE | base64 -w0)
+PS_WATCHDOG_S=50
 
 fallo() { jq -n -c --arg e "$1" '{ok: false, error: $e}'; exit 1; }
 
@@ -71,10 +67,16 @@ foreach ($q in @($a.procesos | Sort-Object { $orden[$_.Name] })) {
 PS
 }
 
+comando_ps() {
+  local b64
+  b64=$(guion "$@" | sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' | gzip -9 | base64 -w0)
+  printf "\$w=[PowerShell]::Create().AddScript('Start-Sleep -Seconds %d;[Diagnostics.Process]::GetCurrentProcess().Kill()');\$null=\$w.BeginInvoke();\$m=[IO.MemoryStream]::new([Convert]::FromBase64String('%s'));\$g=[IO.Compression.GZipStream]::new(\$m,[IO.Compression.CompressionMode]::Decompress);\$s=[IO.StreamReader]::new(\$g).ReadToEnd();Invoke-Expression \$s;[Console]::Out.Flush();[Diagnostics.Process]::GetCurrentProcess().Kill()" "$PS_WATCHDOG_S" "$b64"
+}
+
 if [ "$ssh" = "local" ]; then
-  salida=$(guion "$@" | (cd /mnt/c 2>/dev/null || true; timeout "$LIMITE_LOCAL" "$PS_EXE" -NoProfile -NonInteractive -EncodedCommand "$PS_BOOT") 2>/dev/null)
+  salida=$((cd /mnt/c 2>/dev/null || true; timeout "$LIMITE_LOCAL" "$PS_EXE" -NoProfile -NonInteractive -Command "$(comando_ps "$@")") </dev/null 2>/dev/null)
 else
-  salida=$(guion "$@" | timeout "$LIMITE_LOCAL" "$SSH_BIN" "${SSH_OPTS[@]}" "$ssh" "powershell -NoProfile -NonInteractive -EncodedCommand $PS_BOOT" 2>/dev/null)
+  salida=$(timeout "$LIMITE_LOCAL" "$SSH_BIN" "${SSH_OPTS[@]}" "$ssh" "powershell -NoProfile -NonInteractive -Command \"$(comando_ps "$@")\"" </dev/null 2>/dev/null)
 fi
 linea=$(printf '%s\n' "$salida" | tr -d '\r' | grep '^{' | tail -1)
 if [ -n "$linea" ] && jq -e 'type == "object" and .ok == true' >/dev/null 2>&1 <<<"$linea"; then

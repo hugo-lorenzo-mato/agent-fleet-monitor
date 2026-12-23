@@ -12,7 +12,14 @@ if (-not $Distro) { $Distro = 'Ubuntu' }
 function Redondo($v, [int]$dec = 1) { if ($null -eq $v) { $null } else { [math]::Round([double]$v, $dec) } }
 
 $o = Get-CimInstance Win32_OperatingSystem
-$cpuMedia = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+# Contador de rendimiento _Total: rapido y fiable en todos los equipos (Win32_Processor.LoadPercentage
+# devolvia 0% fijo en algunos portatiles y duerme ~1 s por consulta); respaldo en Win32_Processor.
+$cpuPerf = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'"
+$cpuMedia = if ($cpuPerf -and $null -ne $cpuPerf.PercentProcessorTime) {
+  [math]::Min(100, [int]$cpuPerf.PercentProcessorTime)
+} else {
+  (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+}
 $d = Get-CimInstance Win32_LogicalDisk | Where-Object DeviceID -eq 'C:'
 
 # Actividad de disco y red (clases CIM: no dependen del idioma de Windows)

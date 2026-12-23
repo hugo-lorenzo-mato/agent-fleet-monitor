@@ -202,8 +202,10 @@ class Recolector(unittest.TestCase):
             echo "$host|$orden" >>"$dir/ssh.log"
             entrada=$(cat)
             case "$orden" in
-              powershell*) printf '%s\\n' "$entrada" | head -1 >"$dir/$host.ps-cabecera"
-                           printf '%s\\n' "$entrada" | sed -n 2p >"$dir/$host.ps-zona"
+              powershell*) b64=$(printf '%s' "$orden" | sed -n "s/.*FromBase64String('\\([A-Za-z0-9+\\/=]*\\)').*/\\1/p")
+                           guion=$(printf '%s' "$b64" | base64 -d | gunzip 2>/dev/null)
+                           printf '%s\\n' "$guion" | head -1 >"$dir/$host.ps-cabecera"
+                           printf '%s\\n' "$guion" | sed -n 2p >"$dir/$host.ps-zona"
                            [ -f "$dir/$host.res" ] && cat "$dir/$host.res" || exit 255 ;;
               "wsl.exe -l --running -q")
                            [ -f "$dir/$host.wsl" ] && cat "$dir/$host.wsl" || exit 0 ;;

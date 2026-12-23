@@ -35,15 +35,14 @@ mkdir -p "$STATE"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 NOW=$(date +%s)
 LIMITE=$((NOW + ${PANEL_PRESUPUESTO:-55}))
-SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
-# La sonda va por stdin: como -EncodedCommand superaria el limite de ~8 KB de
-# la linea de ordenes de Windows. Solo se codifica este arranque minimo.
-# La sonda remota lee su codigo de stdin. Si el cliente corta (timeout) antes de enviar el fin de
-# entrada, OpenSSH de Windows no lo propaga y ReadToEnd espera para siempre: un powershell colgado
-# en la sesion 0 por cada corte (~170 al dia por equipo, 13-14/12/2026). Un vigilante en otro
-# runspace mata el proceso a los 22 s, antes del timeout local de 25 s, pase lo que pase; al
-# terminar bien tambien se mata con Kill(), que no puede quedarse bloqueado como Exit().
-PS_BOOT=$(printf '%s' '$w=[PowerShell]::Create().AddScript('"'"'Start-Sleep -Seconds 22; [Diagnostics.Process]::GetCurrentProcess().Kill()'"'"'); $null=$w.BeginInvoke(); $s=[Console]::In.ReadToEnd(); Invoke-Expression $s; [Console]::Out.Flush(); [Diagnostics.Process]::GetCurrentProcess().Kill()' | iconv -t UTF-16LE | base64 -w0)
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=3)
+# La sonda de Windows viaja comprimida (gzip + base64) dentro de -Command con
+# stdin vacio (</dev/null): cabe holgadamente bajo el limite de 8191 caracteres
+# de cmd.exe (~5,4 KB) y evita el bloqueo del pipe stdin (~4 KB) de OpenSSH para
+# Windows 9.5p2 (que colgaba ~50 % de sondas remotas y la fuga del 13-14/12/2026).
+# Un vigilante en otro runspace mata el proceso a los 22 s (antes del timeout local
+# de 25 s) pase lo que pase, y al terminar se cierra directo con Kill().
+PS_WATCHDOG_S=22
 
 consulta=
 [ "${1:-}" != --consulta ] || consulta=--consulta
@@ -119,10 +118,14 @@ guardar_o_restaurar() {  # <prefijo tmp> <nombre saneado>
   fi
 }
 
-# Sonda de Windows con la distro y la zona termica como variables previas (recursos.ps1
-# las lee; las dos llegan ya saneadas) y el filtro comun de PowerShell colgados
-# (colgados.ps1, el mismo que usa accion.sh).
-script_ps() { printf "\$Distro = '%s'\n\$ZonaTemp = '%s'\n" "$1" "${2:-}"; cat "$COLGADOS_PS1" "$RECURSOS_PS1"; }
+# Sonda de Windows comprimida en gzip + base64 sin comentarios ni lineas en blanco
+# (sin caracteres especiales para cmd.exe: ni %, ni !, ni comillas dobles).
+comando_ps() {
+  local b64
+  b64=$( (printf "\$Distro = '%s'\n\$ZonaTemp = '%s'\n" "$1" "${2:-}"; cat "$COLGADOS_PS1" "$RECURSOS_PS1") \
+    | sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' | gzip -9 | base64 -w0 )
+  printf "\$w=[PowerShell]::Create().AddScript('Start-Sleep -Seconds %d;[Diagnostics.Process]::GetCurrentProcess().Kill()');\$null=\$w.BeginInvoke();\$m=[IO.MemoryStream]::new([Convert]::FromBase64String('%s'));\$g=[IO.Compression.GZipStream]::new(\$m,[IO.Compression.CompressionMode]::Decompress);\$s=[IO.StreamReader]::new(\$g).ReadToEnd();Invoke-Expression \$s;[Console]::Out.Flush();[Diagnostics.Process]::GetCurrentProcess().Kill()" "$PS_WATCHDOG_S" "$b64"
+}
 
 # cuota.sh remoto (bash -s) con su configuracion como variables previas: viajan por stdin,
 # asi un patron o una ruta con espacios o comillas no pasa por la linea de ordenes de Windows.
@@ -137,12 +140,12 @@ sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes> <z
   local f=$1 h=$2 distro=$3 mide=$4 pend=$5 zona=$6
   touch "$f.intentado"
   if [ "$h" = "local" ]; then
-    script_ps "$distro" "$zona" | en_windows timeout "$(restante 25)" "$PS_EXE" -NoProfile -NonInteractive -EncodedCommand "$PS_BOOT" 2>/dev/null \
+    en_windows timeout "$(restante 25)" "$PS_EXE" -NoProfile -NonInteractive -Command "$(comando_ps "$distro" "$zona")" </dev/null 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
     PANEL_MIDIENDO=$mide PANEL_PENDIENTES=$pend \
       timeout "$(restante 25)" bash "$CUOTA_SH" ${consulta:+"$consulta"} 2>/dev/null | grep '^{' | tail -1 >"$f.ubu"
   else
-    script_ps "$distro" "$zona" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "powershell -NoProfile -NonInteractive -EncodedCommand $PS_BOOT" 2>/dev/null \
+    timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "powershell -NoProfile -NonInteractive -Command \"$(comando_ps "$distro" "$zona")\"" </dev/null 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
     local activa=""
     if objeto_valido "$f.res"; then
