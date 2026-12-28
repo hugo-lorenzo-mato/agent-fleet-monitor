@@ -207,8 +207,12 @@ Machines without SSH (a phone, for instance) only make sense with Tailscale: the
 ## Installation
 
 ```bash
+# 0. Install the .NET 8 SDK in WSL if not already installed
+curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 8.0
+
 # 1. Clone into the path where the .exe looks for it (fixed)
-git clone git@github.com:<user>/agent-fleet-monitor.git ~/.local/share/panel-equipos
+git clone git@github.com:hugo-lorenzo-mato/agent-fleet-monitor.git ~/.local/share/panel-equipos
+# (or via HTTPS: git clone https://github.com/hugo-lorenzo-mato/agent-fleet-monitor.git ~/.local/share/panel-equipos)
 cd ~/.local/share/panel-equipos
 
 # 2. Declare your machines (see Configuration)
@@ -223,7 +227,7 @@ mkdir -p "/mnt/c/Users/<windows-user>/AppData/Local/PanelEquipos"
 cp out/PanelEquipos.exe "/mnt/c/Users/<windows-user>/AppData/Local/PanelEquipos/"
 ```
 
-Then open `%LOCALAPPDATA%\PanelEquipos\PanelEquipos.exe` (or create a Windows Start Menu shortcut named **Agent Fleet Monitor** — the application icon `app/agent-fleet-monitor.ico` is embedded in the `.exe`) and enable "Iniciar con Windows" (start with Windows) in its menu.
+Then open `%LOCALAPPDATA%\PanelEquipos\PanelEquipos.exe` (you can also launch it from WSL with `powershell.exe -NoProfile -NonInteractive -Command 'Start-Process "$env:LOCALAPPDATA\PanelEquipos\PanelEquipos.exe"' < /dev/null`, or create a Windows Start Menu shortcut named **Agent Fleet Monitor** — the application icon `app/agent-fleet-monitor.ico` is embedded in the `.exe`) and enable "Iniciar con Windows" (start with Windows) in its menu.
 
 **Claude Code status line** (optional, on each machine; makes Claude's quota arrive live):
 
@@ -249,7 +253,7 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 |---|---|
 | `nombre` | Name shown in the monitor. |
 | `tailscale` | The machine's Tailscale `HostName` or the first label of its DNS name (`tailscale status`). Ignored without Tailscale. |
-| `ssh` | `"local"` for the main machine, an alias from `~/.ssh/config` for the others, or `null` if there is no access. |
+| `ssh` | `"local"` for the main machine, an alias from `~/.ssh/config` for the others (standard Windows OpenSSH session, without `RemoteCommand` or `RequestTTY force`), or `null` if there is no access. |
 | `distro` | Optional. WSL distribution on that machine where `cuota.sh` runs (default `Ubuntu`). If it is not running, the probe uses the first running distribution whose name starts the same (for example `Ubuntu-Recovered`). |
 | `midiendo` | Optional. A `pgrep -f` pattern looked up in that machine's Ubuntu. While it matches a process, the strip and the card show "midiendo" (measuring) on that machine. No pattern, nothing shown. |
 | `pendientes` | Optional. Path (`~/` allowed) of a Markdown file in that machine's Ubuntu holding a mission's to-dos. `{"archivo": "<path>"}` also works. |

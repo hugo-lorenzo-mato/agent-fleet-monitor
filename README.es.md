@@ -205,8 +205,12 @@ Los equipos sin SSH (un móvil, por ejemplo) solo tienen sentido con Tailscale: 
 ## Instalación
 
 ```bash
+# 0. Instalar el SDK de .NET 8 en WSL si no está instalado
+curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 8.0
+
 # 1. Clonar en la ruta donde lo busca el .exe (es fija)
-git clone git@github.com:<usuario>/agent-fleet-monitor.git ~/.local/share/panel-equipos
+git clone git@github.com:hugo-lorenzo-mato/agent-fleet-monitor.git ~/.local/share/panel-equipos
+# (o por HTTPS: git clone https://github.com/hugo-lorenzo-mato/agent-fleet-monitor.git ~/.local/share/panel-equipos)
 cd ~/.local/share/panel-equipos
 
 # 2. Declarar los equipos (ver Configuración)
@@ -221,7 +225,7 @@ mkdir -p "/mnt/c/Users/<usuario-windows>/AppData/Local/PanelEquipos"
 cp out/PanelEquipos.exe "/mnt/c/Users/<usuario-windows>/AppData/Local/PanelEquipos/"
 ```
 
-Después, abre `%LOCALAPPDATA%\PanelEquipos\PanelEquipos.exe` (puedes crear un acceso directo en el menú Inicio llamado **Agent Fleet Monitor**; el icono `app/agent-fleet-monitor.ico` queda embebido en el `.exe`) y activa «Iniciar con Windows» en su menú.
+Después, abre `%LOCALAPPDATA%\PanelEquipos\PanelEquipos.exe` (también puedes lanzarlo desde WSL con `powershell.exe -NoProfile -NonInteractive -Command 'Start-Process "$env:LOCALAPPDATA\PanelEquipos\PanelEquipos.exe"' < /dev/null`, o crear un acceso directo en el menú Inicio llamado **Agent Fleet Monitor**; el icono `app/agent-fleet-monitor.ico` queda embebido en el `.exe`) y activa «Iniciar con Windows» en su menú.
 
 **Status line de Claude Code** (opcional, en cada equipo; hace que la cuota de Claude llegue en vivo):
 
@@ -247,7 +251,7 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 |---|---|
 | `nombre` | Nombre visible en el panel. |
 | `tailscale` | `HostName` del equipo en Tailscale o primera parte de su nombre DNS (`tailscale status`). Sin Tailscale se ignora. |
-| `ssh` | `"local"` para el equipo principal, un alias de `~/.ssh/config` para los demás o `null` si no hay acceso. |
+| `ssh` | `"local"` para el equipo principal, un alias de `~/.ssh/config` para los demás (sesión OpenSSH estándar en Windows, sin `RemoteCommand` ni `RequestTTY force`) o `null` si no hay acceso. |
 | `distro` | Opcional. Distribución de WSL de ese equipo donde corre `cuota.sh` (por defecto `Ubuntu`). Si no está en marcha, la sonda usa la primera en marcha cuyo nombre empiece igual (por ejemplo `Ubuntu-Recuperado`). |
 | `midiendo` | Opcional. Patrón de `pgrep -f` que se busca en el Ubuntu de ese equipo. Mientras case con algún proceso, la tira y la ficha muestran «midiendo» en ese equipo. Sin patrón no se muestra nada. |
 | `pendientes` | Opcional. Ruta (admite `~/`) de un Markdown en el Ubuntu de ese equipo con los pendientes de una misión. También vale `{"archivo": "<ruta>"}`. |
