@@ -178,6 +178,8 @@ internal static class Capturas
             if (q.Recursos?.Salida is { Length: > 0 }) q.Recursos.Salida = "exit-node";
             if (q.Recursos is { CpuNombre: not null } rc)
                 (rc.CpuNombre, rc.CpuNucleos, rc.CpuHilos) = procesadores[i % procesadores.Length];
+            if (q.Recursos?.DiscoInfo is { } di) di.Nombre = "SSD";
+            if (q.Recursos?.Gpu is { } gp) gp.Nombre = "GPU";
             if (q.Claude != null) q.Claude.Email = Correo(q.Claude.Email, "claude");
             if (q.Codex != null) q.Codex.Email = Correo(q.Codex.Email, "codex");
             // La mision es privada: se conserva que secciones siguen pendientes, no su texto.

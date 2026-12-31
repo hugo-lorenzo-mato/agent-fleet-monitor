@@ -56,6 +56,47 @@ public static class Texto
         return n.Length > 0 ? n : null;
     }
 
+    /// "506 GB", "1,2 TB".
+    public static string Tamano(double gb) => gb >= 1000 ? $"{Num(gb / 1000, "0.#")} TB" : $"{Num(gb)} GB";
+
+    /// "506 de 934 GB libres", "506 GB de 1,9 TB libres" o, con «/», "506/934 GB libres"; sin total, "506 GB libres".
+    public static string EspacioLibre(double libre, double? total, string entre = " de ")
+    {
+        string l = Tamano(libre);
+        if (total is not > 0) return $"{l} libres";
+        string t = Tamano(total.Value);
+        return (l[^2..] == t[^2..] ? l[..^3] : l) + $"{entre}{t} libres";
+    }
+
+    /// Tope de red por segundo en la unidad de las tasas (bytes): 1 Gbps -> "119M". Null sin dato.
+    public static string? TopeRed(long? bits)
+    {
+        if (bits is not > 0) return null;
+        double m = bits.Value / 8.0 / 1024 / 1024;
+        return m >= 1000 ? $"{Num(m / 1024, "0.#")}G" : $"{Num(m, m < 10 ? "0.#" : "0")}M";
+    }
+
+    /// Velocidad de un enlace de red: "644 Mbps", "1 Gbps", "2,5 Gbps".
+    public static string? VelocidadRed(long? bits) =>
+        bits is not > 0 ? null : bits >= 1_000_000_000 ? $"{Num(bits.Value / 1e9, "0.#")} Gbps" : $"{Num(bits.Value / 1e6)} Mbps";
+
+    // MB/s utiles por carril de PCIe 1.0 a 6.0, descontada la codificacion.
+    static readonly int[] PcieCarril = { 250, 500, 985, 1969, 3938, 7563 };
+
+    /// Limite de la conexion del disco (no de lo que rinde): "PCIe 4.0 x4 · hasta 7,9 GB/s". Null sin dato.
+    public static string? ConexionDisco(DiscoInfo? d)
+    {
+        string porDisco = d?.Unidades > 1 ? " por disco" : "";
+        return d?.Bus switch
+        {
+            "nvme" when d.Gen is int g && g >= 1 && g <= PcieCarril.Length && d.Carriles is > 0 and int c =>
+                $"PCIe {g}.0 x{c} · hasta {Num(PcieCarril[g - 1] * c / 1000.0, "0.#")} GB/s{porDisco}",
+            "sata" => $"SATA · hasta 600 MB/s{porDisco}",
+            "raid" => "Volumen RAID · el controlador no da el límite de su conexión",
+            _ => null,
+        };
+    }
+
     /// "12 s", "5 min", "79 min", "3 h", "2 d" (minutos hasta 2 h: mas preciso).
     public static string Edad(long segundos)
     {

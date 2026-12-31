@@ -13,7 +13,8 @@ public static class EstadoEjemplo
             Cpu = cpu, RamTot = ramTot, RamLibre = ramLibre, DiscoTot = discoTot, DiscoLibre = discoLibre,
             CpuNombre = "13th Gen Intel(R) Core(TM) i7-13700H", CpuNucleos = 14, CpuHilos = 20,
             EncendidoS = 3 * 86400 + 5 * 3600, DiscoActivo = 4, DiscoLee = 120_000, DiscoEsc = 64_000,
-            RedRx = 45_000, RedTx = 12_000, Gpu = gpu, Temp = temp, Ubuntu = true,
+            RedRx = 45_000, RedTx = 12_000, RedBw = 1_000_000_000,
+            DiscoInfo = new DiscoInfo { Nombre = "SSD NVMe", Bus = "nvme", Gen = 4, Carriles = 4, Unidades = 1 }, Gpu = gpu, Temp = temp, Ubuntu = true,
         };
         var compartida = new CuentaCodex
         {
@@ -50,7 +51,7 @@ public static class EstadoEjemplo
                 {
                     Nombre = "Sobremesa", Acceso = "ssh", SshAlias = "sobremesa", Sonda = "ok", UbuntuActivo = true, Lectura = ahora - 25, LecturaActual = true,
                     Tailscale = new Tailscale { Online = true, Ip = "100.64.0.2", Direccion = "192.168.1.20:41641" },
-                    Recursos = R(12, 64, 5, 2000, 900, new Gpu { Nombre = "GPU", Pct = 35, VramUsada = 9.5, VramTot = 24, Temp = 61, Dedicada = true },
+                    Recursos = R(12, 64, 5, 2000, 900, new Gpu { Nombre = "GPU", Pct = 35, VramUsada = 9.5, VramTot = 24, Temp = 61, TempMargen = 26, Vatios = 95, VatiosMax = 175, Dedicada = true },
                         new Temperaturas { Cpu = 52, CpuFuente = "zona", Disco = 41 }),
                     Sesiones = new Sesiones { Codex = 2, CodexActivas = 0 },
                     Midiendo = true,

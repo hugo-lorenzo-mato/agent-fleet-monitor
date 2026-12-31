@@ -91,6 +91,65 @@ public class ModeloPruebas
     public void CpuCorta_QuitaMarcaYRelleno(string nombre, string? corto) => Assert.Equal(corto, Texto.CpuCorta(nombre));
 
     [Fact]
+    public void Deserializacion_Maximos()
+    {
+        var e = Estado.Leer("""
+            {"generado": 1, "equipos": [
+              {"nombre": "A", "recursos": {"red_bw": 1000000000,
+                "disco_info": {"nombre": "SSD", "bus": "nvme", "gen": 4, "carriles": 4, "unidades": 1},
+                "gpu": {"pct": 1, "temp": 42, "temp_margen": 45, "vatios": 9, "vatios_max": 150}}},
+              {"nombre": "B", "recursos": {"disco_info": "sin dato", "gpu": {"pct": 1, "temp_margen": null, "vatios_max": null}}},
+              {"nombre": "C", "recursos": {"cpu": 5}}
+            ]}
+            """)!;
+        var r = e.Equipos[0].Recursos!;
+        Assert.Equal("PCIe 4.0 x4 · hasta 7,9 GB/s", Texto.ConexionDisco(r.DiscoInfo));
+        Assert.Equal("119M", Texto.TopeRed(r.RedBw));
+        Assert.Equal((45d, 9d, 150d), (r.Gpu!.TempMargen, r.Gpu.Vatios, r.Gpu.VatiosMax));
+        Assert.Null(e.Equipos[1].Recursos!.DiscoInfo);
+        Assert.Null(e.Equipos[1].Recursos!.Gpu!.VatiosMax);
+        foreach (var q in e.Equipos.Skip(1))    // sin dato o sondas anteriores: nunca un maximo inventado
+        {
+            Assert.Null(Texto.ConexionDisco(q.Recursos!.DiscoInfo));
+            Assert.Null(Texto.TopeRed(q.Recursos.RedBw));
+            Assert.Null(Texto.VelocidadRed(q.Recursos.RedBw));
+        }
+    }
+
+    [Theory]
+    [InlineData(157_500_000L, "19M", "158 Mbps")]
+    [InlineData(54_000_000L, "6,4M", "54 Mbps")]
+    [InlineData(2_500_000_000L, "298M", "2,5 Gbps")]
+    [InlineData(10_000_000_000L, "1,2G", "10 Gbps")]
+    [InlineData(0L, null, null)]
+    public void Red_TopeYVelocidad(long bits, string? tope, string? velocidad)
+    {
+        Assert.Equal(tope, Texto.TopeRed(bits));
+        Assert.Equal(velocidad, Texto.VelocidadRed(bits));
+    }
+
+    [Theory]
+    [InlineData("nvme", 5, 4, 2, "PCIe 5.0 x4 · hasta 15,8 GB/s por disco")]
+    [InlineData("nvme", 3, 2, 1, "PCIe 3.0 x2 · hasta 2 GB/s")]
+    [InlineData("nvme", null, null, 1, null)]
+    [InlineData("nvme", 9, 4, 1, null)]
+    [InlineData("sata", null, null, 1, "SATA · hasta 600 MB/s")]
+    [InlineData("raid", null, null, 1, "Volumen RAID · el controlador no da el límite de su conexión")]
+    [InlineData(null, null, null, null, null)]
+    public void ConexionDisco_SoloConDato(string? bus, int? gen, int? carriles, int? unidades, string? texto) =>
+        Assert.Equal(texto, Texto.ConexionDisco(new DiscoInfo { Bus = bus, Gen = gen, Carriles = carriles, Unidades = unidades }));
+
+    [Theory]
+    [InlineData(506, 933.8, "506 de 934 GB libres")]
+    [InlineData(506, 1873.7, "506 GB de 1,9 TB libres")]
+    [InlineData(6996.2, 7391.0, "7 de 7,4 TB libres")]
+    [InlineData(506, null, "506 GB libres")]
+    public void EspacioLibre_ConTotal(double libre, double? total, string texto) => Assert.Equal(texto, Texto.EspacioLibre(libre, total));
+
+    [Fact]
+    public void EspacioLibre_Corto() => Assert.Equal("1,2/1,9 TB libres", Texto.EspacioLibre(1206.5, 1873.7, "/"));
+
+    [Fact]
     public void Deserializacion_EquiposNulos()
     {
         var e = Estado.Leer("""{"generado": 5, "equipos": null}""")!;

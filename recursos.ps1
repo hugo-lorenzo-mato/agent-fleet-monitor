@@ -44,19 +44,29 @@ if ($nics.Count -gt 0) {
   $rx = [long]($nics | Measure-Object BytesReceivedPersec -Sum).Sum
   $tx = [long]($nics | Measure-Object BytesSentPersec -Sum).Sum
   $max = ($nics | Where-Object { $_.BytesReceivedPersec + $_.BytesSentPersec -gt 0 } | Measure-Object CurrentBandwidth -Maximum).Maximum
-  if ($null -ne $max) { $bw = [long]$max }
+  # Sin trafico en ese instante, la tarjeta mas rapida de las que tienen enlace.
+  if (-not $max) { $max = ($nics | Measure-Object CurrentBandwidth -Maximum).Maximum }
+  if ($max -gt 0) { $bw = [long]$max }
 }
 
 # GPU: nvidia-smi si hay NVIDIA (rapido, con VRAM y temperatura): dedicada.
 # Si no, suma de motores 3D del contador generico: puede ser integrada.
+# Vatios: el tope de la tarjeta (power.max_limit); enforced.power.limit cambia solo en portatiles.
+# Margen de temperatura: grados hasta el maximo de trabajo. Los controladores nuevos dan el margen
+# (T.Limit) y los antiguos el maximo.
+function Vatios($s) { if ($s -match '^[\d.]+$') { [math]::Round([double]$s) } else { $null } }
 $gpu = $null
 $nv = (Get-Command nvidia-smi -ErrorAction SilentlyContinue).Source
 if ($nv) {
-  $l = (& $nv --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
+  $l = (& $nv --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.max_limit --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
   if ($l) {
     $p = $l -split ',\s*'
     $vt = [math]::Round([double]$p[3] / 1024, 1)
-    $gpu = [pscustomobject]@{ nombre = $p[0]; pct = [int]$p[1]; vram_usada = [math]::Round([double]$p[2] / 1024, 1); vram_tot = $vt; temp = [int]$p[4]; dedicada = $true }
+    $margen = $null
+    $q = & $nv -q -d TEMPERATURE 2>$null | Out-String
+    if ($q -match 'GPU T\.Limit Temp\s*:\s*(-?\d+)') { $margen = [int]$Matches[1] }
+    elseif ($q -match 'GPU Max Operating Temp\s*:\s*(\d+)') { $margen = [int]$Matches[1] - [int]$p[4] }
+    $gpu = [pscustomobject]@{ nombre = $p[0]; pct = [int]$p[1]; vram_usada = [math]::Round([double]$p[2] / 1024, 1); vram_tot = $vt; temp = [int]$p[4]; temp_margen = $margen; vatios = Vatios $p[5]; vatios_max = Vatios $p[6]; dedicada = $true }
   }
 }
 if (-not $gpu) {
@@ -121,12 +131,30 @@ if ($null -eq $cpuT -and $ZonaTemp) {
 # Por CIM directo: el modulo Storage (Get-PhysicalDisk) tarda hasta 4 s en cargarse en cada sonda.
 # Particion C: -> su MSFT_Disk -> contador asociado, que resuelve Windows (sin cruzar numeros de
 # disco con DeviceId de discos fisicos, que no coinciden en pools o discos virtuales).
-$discoT = $null
+# De paso, el modelo del disco y su conexion: el limite de la conexion es el unico maximo de E/S que
+# da el sistema. PCIe se lee en la controladora (el padre del disco); con -ClientOnly no se recorren
+# todos los dispositivos (~25 ms en lugar de 2-4 s). Un volumen RAID de Intel no la da: queda en null.
+function Get-Pnp($id, [string[]]$claves) {
+  $e = New-CimInstance -ClientOnly -Namespace root/cimv2 -ClassName Win32_PnPEntity -Key DeviceID -Property @{ DeviceID = $id }
+  @((Invoke-CimMethod -InputObject $e -MethodName GetDeviceProperties -Arguments @{ devicePropertyKeys = $claves } -OperationTimeoutSec 5).deviceProperties)
+}
+$discoT = $null; $discoInfo = $null
 $nsSt = 'root/Microsoft/Windows/Storage'
 $pa = Get-CimInstance -Namespace $nsSt MSFT_Partition -Filter "DriveLetter='C'" -OperationTimeoutSec 5 | Select-Object -First 1
 if ($pa -and $null -ne $pa.DiskNumber) {
   $discoSt = @(Get-CimInstance -Namespace $nsSt MSFT_Disk -Filter "Number=$([int]$pa.DiskNumber)" -OperationTimeoutSec 5)
   if ($discoSt.Count -eq 1) {
+    $bus = switch ([int]$discoSt[0].BusType) { 17 { 'nvme' } 11 { 'sata' } 8 { 'raid' } default { $null } }
+    $gen = $null; $carriles = $null
+    if ($bus -eq 'nvme') {
+      $pnp = (Get-CimInstance Win32_DiskDrive -Filter "Index=$([int]$pa.DiskNumber)" -Property PNPDeviceID -OperationTimeoutSec 5).PNPDeviceID
+      $padre = if ($pnp) { (Get-Pnp $pnp 'DEVPKEY_Device_Parent')[0].Data }
+      if ($padre) {
+        $enlace = Get-Pnp $padre 'DEVPKEY_PciDevice_CurrentLinkSpeed', 'DEVPKEY_PciDevice_CurrentLinkWidth'
+        if ($enlace.Count -eq 2 -and $enlace[0].Data -gt 0 -and $enlace[1].Data -gt 0) { $gen = [int]$enlace[0].Data; $carriles = [int]$enlace[1].Data }
+      }
+    }
+    $discoInfo = [pscustomobject]@{ nombre = ([string]$discoSt[0].FriendlyName).Trim(); bus = $bus; gen = $gen; carriles = $carriles; unidades = 1 }
     $rc = @(Get-CimAssociatedInstance -InputObject $discoSt[0] -ResultClassName MSFT_StorageReliabilityCounter -OperationTimeoutSec 5)
     if ($rc.Count -eq 1 -and $rc[0].Temperature -gt 0 -and $rc[0].Temperature -lt 100) { $discoT = [int]$rc[0].Temperature }
   }
@@ -178,6 +206,7 @@ try {
   disco_activo = $esActivo
   disco_lee  = $discoLee
   disco_esc  = $discoEsc
+  disco_info = $discoInfo
   red_rx     = $rx
   red_tx     = $tx
   red_bw     = $bw
