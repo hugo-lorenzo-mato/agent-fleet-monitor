@@ -11,6 +11,7 @@ public static class EstadoEjemplo
         static Recursos R(double cpu, double ramTot, double ramLibre, double discoTot, double discoLibre, Gpu? gpu = null, Temperaturas? temp = null) => new()
         {
             Cpu = cpu, RamTot = ramTot, RamLibre = ramLibre, DiscoTot = discoTot, DiscoLibre = discoLibre,
+            CpuNombre = "13th Gen Intel(R) Core(TM) i7-13700H", CpuNucleos = 14, CpuHilos = 20,
             EncendidoS = 3 * 86400 + 5 * 3600, DiscoActivo = 4, DiscoLee = 120_000, DiscoEsc = 64_000,
             RedRx = 45_000, RedTx = 12_000, Gpu = gpu, Temp = temp, Ubuntu = true,
         };

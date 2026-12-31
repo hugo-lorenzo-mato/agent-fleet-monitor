@@ -56,6 +56,41 @@ public class ModeloPruebas
     }
 
     [Fact]
+    public void Deserializacion_Procesador()
+    {
+        var e = Estado.Leer("""
+            {"generado": 1, "equipos": [
+              {"nombre": "A", "recursos": {"cpu": 23, "cpu_nombre": "12th Gen Intel(R) Core(TM) i7-1280P", "cpu_nucleos": 14, "cpu_hilos": "20"}},
+              {"nombre": "B", "recursos": {"cpu": 5, "cpu_nombre": null, "cpu_nucleos": null, "cpu_hilos": null}},
+              {"nombre": "C", "recursos": {"cpu": 5}}
+            ]}
+            """)!;
+        var r = e.Equipos[0].Recursos!;
+        Assert.Equal(14, r.CpuNucleos);
+        Assert.Equal(20, r.CpuHilos);
+        Assert.Equal("i7-1280P", Texto.CpuCorta(r.CpuNombre));
+        foreach (var q in e.Equipos.Skip(1))    // sin dato o sondas anteriores: nunca un total inventado
+        {
+            Assert.Null(q.Recursos!.CpuHilos);
+            Assert.Null(q.Recursos.CpuNucleos);
+            Assert.Null(Texto.CpuCorta(q.Recursos.CpuNombre));
+        }
+    }
+
+    [Theory]
+    [InlineData("12th Gen Intel(R) Core(TM) i7-1280P", "i7-1280P")]
+    [InlineData("Intel(R) Core(TM) i5-4690 CPU @ 3.50GHz", "i5-4690")]
+    [InlineData("Intel(R) Core(TM) Ultra 9 285HX", "Ultra 9 285HX")]
+    [InlineData("Intel(R) Core(TM) 7 150U", "Core 7 150U")]
+    [InlineData("Intel(R) Xeon(R) CPU E5-2670 v3 @ 2.30GHz", "Xeon E5-2670 v3")]
+    [InlineData("AMD Ryzen Threadripper PRO 9985WX 64-Cores", "Threadripper PRO 9985WX")]
+    [InlineData("AMD Ryzen 9 7950X 16-Core Processor            ", "Ryzen 9 7950X")]
+    [InlineData("AMD Ryzen 7 5800H with Radeon Graphics", "Ryzen 7 5800H")]
+    [InlineData("AMD EPYC 7763 64-Core Processor", "EPYC 7763")]
+    [InlineData("   ", null)]
+    public void CpuCorta_QuitaMarcaYRelleno(string nombre, string? corto) => Assert.Equal(corto, Texto.CpuCorta(nombre));
+
+    [Fact]
     public void Deserializacion_EquiposNulos()
     {
         var e = Estado.Leer("""{"generado": 5, "equipos": null}""")!;

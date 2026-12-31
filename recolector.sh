@@ -5,6 +5,7 @@
 #   - Tailscale (vista de este equipo), si esta instalado: conectado, IP,
 #     conexion directa / rele. Es OPCIONAL: sin Tailscale se intenta el SSH de
 #     cada equipo igualmente (uso por LAN).
+#   - Linux nativo (recursos-linux.py) en los equipos con "sistema": "linux".
 #   - Windows de cada equipo (recursos.ps1): CPU, RAM, GPU, disco, red, temperaturas, nodo de
 #     salida, si su distro de WSL esta en marcha.
 #   - Ubuntu de cada equipo (cuota.sh), SOLO si ya esta en marcha (no se
@@ -76,8 +77,9 @@ leer_tailscale "$TMP/ts.json" 8
 
 # Lista de equipos: un registro por linea con separador \x1f (no colapsa campos
 # vacios, al contrario que IFS=$'\t'). Campos: indice, nombre, tailscale, ssh, distro,
-# midiendo (patron de pgrep -f), pendientes (ruta del Markdown en su Ubuntu) y temp_zona
-# (zona termica ACPI comprobada a mano como temperatura del procesador de ese equipo).
+# midiendo (patron de pgrep -f), pendientes (ruta del Markdown en su Ubuntu), temp_zona
+# (zona termica ACPI comprobada a mano como temperatura del procesador de ese equipo) y
+# sistema («linux» si el equipo remoto es Linux nativo; por defecto, windows).
 # equipos.json es una lista de equipos o un objeto {"equipos": [...], "pendientes": {...}};
 # los pendientes de nivel superior dicen en que equipo esta el fichero.
 jq -r '(if type == "array" then {equipos: .} else . end) as $c
@@ -136,7 +138,7 @@ script_cuota() {  # <midiendo> <pendientes>
 }
 
 # 2) Cada equipo en paralelo.
-sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes> <zona termica>
+sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes> <zona termica> <sistema>
   local f=$1 h=$2 distro=$3 mide=$4 pend=$5 zona=$6 sistema=$7
   touch "$f.intentado"
   # Ubuntu nativo. Leer recursos y sesiones por SSH directamente, sin PowerShell ni WSL.

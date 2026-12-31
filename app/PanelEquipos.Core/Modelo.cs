@@ -80,6 +80,10 @@ public sealed class Tailscale
 public sealed class Recursos
 {
     [JsonPropertyName("cpu")] public double? Cpu { get; set; }
+    /// <summary>Modelo tal como lo da el sistema (ver <see cref="Texto.CpuCorta"/>), núcleos físicos e hilos.</summary>
+    [JsonPropertyName("cpu_nombre")] public string? CpuNombre { get; set; }
+    [JsonPropertyName("cpu_nucleos")] public int? CpuNucleos { get; set; }
+    [JsonPropertyName("cpu_hilos")] public int? CpuHilos { get; set; }
     [JsonPropertyName("ram_tot")] public double? RamTot { get; set; }
     [JsonPropertyName("ram_libre")] public double? RamLibre { get; set; }
     [JsonPropertyName("disco_tot")] public double? DiscoTot { get; set; }

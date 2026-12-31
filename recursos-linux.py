@@ -36,6 +36,15 @@ def gpu():
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
 
+def procesador():
+    """Modelo, núcleos físicos e hilos en línea según /proc/cpuinfo."""
+    cpus = [dict((k.strip(), v.strip()) for k, _, v in (s.partition(":") for s in b.splitlines()))
+            for b in read("/proc/cpuinfo").split("\n\n")]
+    cpus = [c for c in cpus if "processor" in c]
+    nucleos = {(c["physical id"], c["core id"]) for c in cpus if "physical id" in c and "core id" in c}
+    return dict(cpu_nombre=(cpus[0].get("model name") if cpus else None) or None,
+                cpu_nucleos=len(nucleos) or None, cpu_hilos=len(cpus) or None)
+
 dev = os.stat("/").st_dev
 block = Path(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}")
 paths = {}
@@ -63,6 +72,7 @@ for sensor in Path("/sys/class/hwmon").glob("hwmon*"):
     if kind == "nvme" and label == "Composite":
         temps["disco"] = max(c, temps.get("disco", 0))
 result["temp"] = temps
+result.update(procesador())
 mem = {s.split(":")[0]: int(s.split()[1]) for s in read("/proc/meminfo").splitlines()}
 disk = shutil.disk_usage("/")
 result.update(ram_tot=mem["MemTotal"]/1048576, ram_libre=mem["MemAvailable"]/1048576,
