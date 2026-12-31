@@ -5,6 +5,7 @@
 #   - Tailscale (vista de este equipo), si esta instalado: conectado, IP,
 #     conexion directa / rele. Es OPCIONAL: sin Tailscale se intenta el SSH de
 #     cada equipo igualmente (uso por LAN).
+#   - Linux nativo (recursos-linux.py) en los equipos con "sistema": "linux".
 #   - Windows de cada equipo (recursos.ps1): CPU, RAM, GPU, disco, red, temperaturas, nodo de
 #     salida, si su distro de WSL esta en marcha.
 #   - Ubuntu de cada equipo (cuota.sh), SOLO si ya esta en marcha (no se
@@ -76,8 +77,9 @@ leer_tailscale "$TMP/ts.json" 8
 
 # Lista de equipos: un registro por linea con separador \x1f (no colapsa campos
 # vacios, al contrario que IFS=$'\t'). Campos: indice, nombre, tailscale, ssh, distro,
-# midiendo (patron de pgrep -f), pendientes (ruta del Markdown en su Ubuntu) y temp_zona
-# (zona termica ACPI comprobada a mano como temperatura del procesador de ese equipo).
+# midiendo (patron de pgrep -f), pendientes (ruta del Markdown en su Ubuntu), temp_zona
+# (zona termica ACPI comprobada a mano como temperatura del procesador de ese equipo) y
+# sistema («linux» si el equipo remoto es Linux nativo; por defecto, windows).
 # equipos.json es una lista de equipos o un objeto {"equipos": [...], "pendientes": {...}};
 # los pendientes de nivel superior dicen en que equipo esta el fichero.
 jq -r '(if type == "array" then {equipos: .} else . end) as $c
@@ -87,7 +89,7 @@ jq -r '(if type == "array" then {equipos: .} else . end) as $c
        | [.nombre, (.tailscale // ""), (.ssh // "null"), (.distro // "Ubuntu"), (.midiendo // ""),
           ((.pendientes // null) | if type == "object" then (.archivo // "") elif type == "string" then .
            elif ($pg | type) == "object" and ($pg.equipo // null) == $q.nombre then ($pg.archivo // "") else "" end),
-          (.temp_zona // "")]
+          (.temp_zona // ""), (.sistema // "windows")]
        | map(tostring | gsub("[\u001f\n\r]"; " ")) | join("\u001f")' "$EQUIPOS" \
   | awk '{ printf "%d%c%s\n", NR, 31, $0 }' >"$TMP/lista"
 
@@ -136,10 +138,18 @@ script_cuota() {  # <midiendo> <pendientes>
 }
 
 # 2) Cada equipo en paralelo.
-sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes> <zona termica>
-  local f=$1 h=$2 distro=$3 mide=$4 pend=$5 zona=$6
+sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes> <zona termica> <sistema>
+  local f=$1 h=$2 distro=$3 mide=$4 pend=$5 zona=$6 sistema=$7
   touch "$f.intentado"
-  if [ "$h" = "local" ]; then
+  # Ubuntu nativo. Leer recursos y sesiones por SSH directamente, sin PowerShell ni WSL.
+  if [ "$sistema" = linux ] && [ "$h" != local ]; then
+    timeout "$(restante 12)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" 'python3 -' <"$DIR/recursos-linux.py" 2>/dev/null \
+      | grep '^{' | tail -1 >"$f.res"
+    if objeto_valido "$f.res"; then
+      script_cuota "$mide" "$pend" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "bash -s -- $consulta" 2>/dev/null \
+        | grep '^{' | tail -1 >"$f.ubu"
+    fi
+  elif [ "$h" = "local" ]; then
     en_windows timeout "$(restante 25)" "$PS_EXE" -NoProfile -NonInteractive -Command "$(comando_ps "$distro" "$zona")" </dev/null 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
     PANEL_MIDIENDO=$mide PANEL_PENDIENTES=$pend \
@@ -170,7 +180,7 @@ sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes> <z
 }
 
 pids=()
-while IFS=$'\x1f' read -r i nombre tsname ssh distro mide pend zona; do
+while IFS=$'\x1f' read -r i nombre tsname ssh distro mide pend zona sistema; do
   safe=${nombre//[^A-Za-z0-9_-]/_}
   distro=${distro//[^A-Za-z0-9._-]/}
   zona=${zona//[^A-Za-z0-9_]/}
@@ -186,7 +196,7 @@ while IFS=$'\x1f' read -r i nombre tsname ssh distro mide pend zona; do
     guardar_o_restaurar "$f" "$safe"
     continue
   fi
-  { sonda "$f" "$ssh" "$distro" "$mide" "$pend" "$zona"; guardar_o_restaurar "$f" "$safe"; } & pids+=($!)
+  { sonda "$f" "$ssh" "$distro" "$mide" "$pend" "$zona" "$sistema"; guardar_o_restaurar "$f" "$safe"; } & pids+=($!)
 done <"$TMP/lista"
 for p in "${pids[@]}"; do wait "$p"; done
 
@@ -201,7 +211,7 @@ fi
 {
   printf '{"now":%s,"equipos":[' "$NOW"
   first=1
-  while IFS=$'\x1f' read -r i nombre tsname ssh distro _ pend _; do
+  while IFS=$'\x1f' read -r i nombre tsname ssh distro _ pend _ sistema; do
     f="$TMP/$i"
     # Por fichero y no como argumento: la lectura de Ubuntu puede ser grande (pendientes).
     [ -s "$f.res" ] || echo null >"$f.res"

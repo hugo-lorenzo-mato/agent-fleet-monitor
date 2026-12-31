@@ -816,16 +816,21 @@ internal sealed class FichaRender
             if (r.Salida != null || q.Tailscale != null)
                 meta.Add(r.Salida is string s ? $"sale por {s}" : "sin exit node");
         if (r.EncendidoS is long enc) meta.Add($"encendido {Formato.Duracion(enc)}");
-        l.Texto(string.Join(" · ", meta), fP, Formato.Tenue, derCab, yh + (fEq.Height - fP.Height) / 2,
-            Math.Max(l.S(30), derCab - xb - l.S(10)), derecha: true, corta: true);
+        string textoMeta = string.Join(" · ", meta);
+        int wMeta = Math.Max(l.S(30), derCab - xb - l.S(10));
+        // El modelo de CPU solo si cabe entero: no debe recortar la conexion (esta tambien en el tooltip de la casilla).
+        if (PanelEquipos.Texto.CpuCorta(r.CpuNombre) is string modelo && l.Ancho($"{modelo} · {textoMeta}", fP) <= wMeta)
+            textoMeta = $"{modelo} · {textoMeta}";
+        l.Texto(textoMeta, fP, Formato.Tenue, derCab, yh + (fEq.Height - fP.Height) / 2, wMeta, derecha: true, corta: true);
 
         // --- Rejilla de celdas de hardware (sin barras) ---
         l.FondoTexto = Formato.Tarjeta;
         int y = y0 + hBand + l.S(10);
+        string cpuSub = string.Join(" · ", new[] { r.Temp?.Cpu is double tc ? $"{tc:0}°" : null, r.CpuHilos is > 0 ? $"{r.CpuHilos} hilos" : null }.OfType<string>());
         var celdas = new List<(string lbl, string val, string sub, Severidad? sev)>
         {
             // La temperatura colorea la celda solo con su aviso activo (sostenida), no por un pico.
-            ("CPU", Formato.Pct(r.Cpu), r.Temp?.Cpu is double tc ? $"{tc:0}°" : "", Max(Avisos_NivelCarga(r.Cpu), SevAviso(avisosRec, "tempcpu"))),
+            ("CPU", Formato.Pct(r.Cpu), cpuSub, Max(Avisos_NivelCarga(r.Cpu), SevAviso(avisosRec, "tempcpu"))),
             ("RAM", Formato.Pct(r.RamPct), r.RamUsada is double ru && r.RamTot is double rt ? $"{ru.ToString("0.#", Formato.Es)}/{rt:0} GB" : "", PanelEquipos.Avisos.NivelRam(r.RamPct, u)),
         };
         if (r.Gpu is { EsDedicada: true } gp)
@@ -866,6 +871,7 @@ internal sealed class FichaRender
             bool vacia = val == "—";
             l.Texto(val, fBig, sev != null ? ac : vacia ? Formato.Gris : Formato.Texto, cx + cellW - l.S(8), l.YEnBase(fBig, yBaseCelda), derecha: true);
             int ySub = py + fBig.Height + l.S(2);
+            if (lbl == "CPU") l.Tip(new Rectangle(cx, y, cellW, hCeldas), TooltipCpu(r));
             if (sub.Length > 0) l.Texto(sub, fNp, Formato.Tenue, px, ySub, cellW - l.S(16), corta: true);
             if (hGraf > 0 && !vacia && MetricaDe(lbl) is string met)
             {
@@ -890,6 +896,13 @@ internal sealed class FichaRender
         l.FondoTexto = Formato.Fondo;
         return hTotal;
     }
+
+    /// Nombre completo del procesador, nucleos fisicos e hilos (vacio si la sonda no los da).
+    static string TooltipCpu(Recursos r) => string.Join("\n", new[]
+    {
+        r.CpuNombre,
+        string.Join(" · ", new[] { r.CpuNucleos is > 0 ? $"{r.CpuNucleos} núcleos" : null, r.CpuHilos is > 0 ? $"{r.CpuHilos} hilos" : null }.OfType<string>()),
+    }.Where(t => !string.IsNullOrWhiteSpace(t)));
 
     Severidad? Avisos_NivelCarga(double? pct) => PanelEquipos.Avisos.NivelCarga(pct, Umbrales);
 

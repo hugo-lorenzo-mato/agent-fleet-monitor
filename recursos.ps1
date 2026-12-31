@@ -20,6 +20,11 @@ $cpuMedia = if ($cpuPerf -and $null -ne $cpuPerf.PercentProcessorTime) {
 } else {
   (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
 }
+# Modelo, nucleos e hilos (sumados si hay varios zocalos). Con -Property no se calcula
+# LoadPercentage: ~25 ms en lugar de 1 s.
+$proc = @(Get-CimInstance Win32_Processor -Property Name, NumberOfCores, NumberOfLogicalProcessors)
+$cpuHilos = ($proc | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+$cpuNucleos = ($proc | Measure-Object NumberOfCores -Sum).Sum
 $d = Get-CimInstance Win32_LogicalDisk | Where-Object DeviceID -eq 'C:'
 
 # Actividad de disco y red (clases CIM: no dependen del idioma de Windows)
@@ -162,6 +167,9 @@ try {
 
 [pscustomobject]@{
   cpu        = if ($null -ne $cpuMedia) { [int]$cpuMedia } else { $null }
+  cpu_nombre = if ($proc.Count -gt 0 -and $proc[0].Name) { ([string]$proc[0].Name).Trim() } else { $null }
+  cpu_nucleos= if ($cpuNucleos -gt 0) { [int]$cpuNucleos } else { $null }
+  cpu_hilos  = if ($cpuHilos -gt 0) { [int]$cpuHilos } else { $null }
   ram_tot    = if ($o) { Redondo ($o.TotalVisibleMemorySize / 1MB) } else { $null }
   ram_libre  = if ($o) { Redondo ($o.FreePhysicalMemory / 1MB) } else { $null }
   disco_tot  = if ($d -and $d.Size) { Redondo ($d.Size / 1GB) } else { $null }

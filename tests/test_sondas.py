@@ -163,6 +163,22 @@ class CuotaSh(unittest.TestCase):
         self.assertIn("$discoLee = [long]$dk.DiskReadBytesPersec", texto)
         self.assertIn("$discoEsc = [long]$dk.DiskWriteBytesPersec", texto)
 
+    def test_recursos_ps1_informa_del_procesador(self):
+        texto = (RAIZ / "recursos.ps1").read_text(encoding="utf-8")
+        # Sin -Property, Win32_Processor calcula LoadPercentage y tarda 1 s mas en cada sonda.
+        self.assertIn("Get-CimInstance Win32_Processor -Property Name, NumberOfCores, NumberOfLogicalProcessors", texto)
+        for campo in ("cpu_nombre", "cpu_nucleos", "cpu_hilos"):
+            self.assertRegex(texto, rf"(?m)^  {campo}\s*=")
+
+    def test_recursos_linux_en_este_equipo(self):
+        salida = subprocess.run(["python3", str(RAIZ / "recursos-linux.py")], capture_output=True,
+                                text=True, timeout=30, check=True).stdout
+        datos = json.loads(salida)
+        self.assertEqual(datos["cpu_hilos"], len(os.sched_getaffinity(0)))
+        self.assertTrue(0 < datos["cpu_nucleos"] <= datos["cpu_hilos"])
+        self.assertTrue(datos["cpu_nombre"])
+        self.assertTrue(0 <= datos["cpu"] <= 100)
+
 
 # ---------------------------------------------------------------------------
 # recolector.sh
@@ -210,6 +226,9 @@ class Recolector(unittest.TestCase):
               "wsl.exe -l --running -q")
                            [ -f "$dir/$host.wsl" ] && cat "$dir/$host.wsl" || exit 0 ;;
               wsl.exe*)    [ -f "$dir/$host.ubu" ] && cat "$dir/$host.ubu" || exit 255 ;;
+              "python3 -") printf '%s' "$entrada" >"$dir/$host.py"
+                           [ -f "$dir/$host.res" ] && cat "$dir/$host.res" || exit 255 ;;
+              "bash -s"*)  [ -f "$dir/$host.ubu" ] && cat "$dir/$host.ubu" || exit 255 ;;
             esac
             """)
         ejecutable(self.falso / "powershell", f"""\
@@ -338,6 +357,18 @@ class Recolector(unittest.TestCase):
         self.assertIn("wsl.exe -d Ubuntu-24.04 ", self.ssh_log())
         cabecera = (self.falso / "sobremesa.ps-cabecera").read_text().strip()
         self.assertEqual(cabecera, "$Distro = 'Ubuntu-24.04'")
+
+    def test_linux_nativo_sin_powershell_ni_wsl(self):
+        self.poner("torre", res=dict(RECURSOS, cpu_nombre="CPU de prueba", cpu_nucleos=64, cpu_hilos=128),
+                   ubu=ubuntu("torre@example.com"))
+        eqs, _ = self.ejecutar([{"nombre": "Torre", "ssh": "torre", "sistema": "linux"}])
+        q = eqs["Torre"]
+        self.assertEqual((q["sonda"], q["recursos"]["cpu_hilos"], q["recursos"]["cpu_nombre"]), ("ok", 128, "CPU de prueba"))
+        self.assertEqual(q["claude"]["email"], "torre@example.com")
+        self.assertTrue(q["lectura_actual"])
+        self.assertEqual((self.falso / "torre.py").read_text(), (RAIZ / "recursos-linux.py").read_text().rstrip("\n"))
+        self.assertNotIn("powershell", self.ssh_log())
+        self.assertNotIn("wsl.exe", self.ssh_log())
 
     def test_zona_termica_configurable_y_saneada(self):
         self.poner("sobremesa", RECURSOS, ubuntu())

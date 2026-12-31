@@ -150,6 +150,11 @@ internal static class Capturas
     static void Anonimizar(Estado e)
     {
         string[] nombres = { "Portátil", "Sobremesa", "Estación GPU", "Mini PC", "Oficina", "Móvil" };
+        (string, int, int)[] procesadores =
+        {
+            ("13th Gen Intel(R) Core(TM) i7-13700H", 14, 20), ("AMD Ryzen 7 5800X 8-Core Processor", 8, 16),
+            ("AMD Ryzen 9 7950X 16-Core Processor", 16, 32), ("Intel(R) N100", 4, 4),
+        };
         var correos = new Dictionary<string, string>();
         string Correo(string? real, string tipo)
         {
@@ -171,6 +176,8 @@ internal static class Capturas
                 if (!string.IsNullOrEmpty(q.Tailscale.Rele)) q.Tailscale.Rele = "DERP";
             }
             if (q.Recursos?.Salida is { Length: > 0 }) q.Recursos.Salida = "exit-node";
+            if (q.Recursos is { CpuNombre: not null } rc)
+                (rc.CpuNombre, rc.CpuNucleos, rc.CpuHilos) = procesadores[i % procesadores.Length];
             if (q.Claude != null) q.Claude.Email = Correo(q.Claude.Email, "claude");
             if (q.Codex != null) q.Codex.Email = Correo(q.Codex.Email, "codex");
             // La mision es privada: se conserva que secciones siguen pendientes, no su texto.

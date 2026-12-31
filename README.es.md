@@ -52,7 +52,7 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 
 ## ¿Cuándo tiene sentido?
 
-**Requisito imprescindible:** Windows 10 u 11 con WSL2, y Claude Code o Codex usados **dentro de Ubuntu (WSL)**. Las sondas leen `~/.claude` y `~/.codex` de ese Ubuntu. Si usas los agentes en Windows nativo, macOS o Linux, el panel no encontrará sus datos.
+**Requisito imprescindible:** Windows 10 u 11 con WSL2, y Claude Code o Codex usados **dentro de Ubuntu (WSL)**. Las sondas leen `~/.claude` y `~/.codex` de ese Ubuntu. Si usas los agentes en Windows nativo o macOS, el panel no encontrará sus datos. Un equipo remoto con Linux nativo también vale (ver la tabla).
 
 | Tu situación | ¿Aplica? | Qué obtienes |
 |---|---|---|
@@ -60,7 +60,8 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 | Varios equipos Windows en la misma red local, con SSH | Sí | Lo anterior para cada equipo, en una sola vista. Si uno no responde, sale «No responde», pero no se distingue si está apagado o si falla el SSH. |
 | Varios equipos en un tailnet de Tailscale | **El caso para el que está pensado** | Además: conectado o desconectado y desde cuándo, conexión directa o por relé, nodo de salida y acceso por SSH desde cualquier red sin abrir puertos. |
 | Equipos sin SSH en el tailnet (móvil, tableta) | Solo estado | Si están conectados y cómo. |
-| Equipos remotos con Linux o macOS | No | Las sondas remotas necesitan Windows (PowerShell) con WSL. |
+| Equipos remotos con Linux nativo | Sí, con `"sistema": "linux"` | Recursos, cuentas, cuotas y sesiones, directamente por SSH. |
+| Equipos remotos con macOS | No | Las sondas leen `/proc` o PowerShell. |
 | Claude Code o Codex fuera de WSL | No | Sus datos no están donde los busca `cuota.sh`. |
 
 **Qué añade Tailscale:** saber si un equipo está encendido aunque no responda, cuándo se vio por última vez, cómo está conectado y por qué nodo de salida sale. Sin Tailscale, el panel muestra lo que responde por SSH y nada más.
@@ -73,7 +74,7 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 | **Sesiones, procesos y Antigravity (AGY)** | Indicador global de flota (`N trab. · Mp` / `Nt`) en la barra, la tira y la cabecera de la ficha; recuento discreto `Np` junto al nombre de cada equipo; desglose por servicio entre sesiones interactivas, workers no interactivos (`claude -p`, `codex exec`, `agy -p`), `+N` subagentes trabajando y procesos totales; soporte nativo de Antigravity CLI (`Antigravity` en la ficha, `AGY` en la barra y vistas compactas). |
 | **Sesiones olvidadas** | Sesiones de Claude, Codex o Antigravity que llevan más de 24 h en espera y sin actividad: «1 olvidada · 2 d» junto a las sesiones y un aviso Info. |
 | **Previsión de la cuota** | Con el historial de lecturas de la propia aplicación estima el ritmo de la ventana semanal de cada cuenta. Si a ese ritmo se agota antes del reinicio, la ficha lo dice junto al reinicio: «a este ritmo, se agota jue 18:00». |
-| **Recursos** | CPU, RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Temperatura del procesador y del disco solo donde la fuente es fiable (ver [Temperaturas](#temperaturas)). Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, CPU ≥ 90 °C en dos lecturas seguidas, disco ≥ 60 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. La ficha dibuja una mini-gráfica de CPU y RAM de las últimas 2 h. |
+| **Recursos** | CPU (uso, hilos y modelo), RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Temperatura del procesador y del disco solo donde la fuente es fiable (ver [Temperaturas](#temperaturas)). Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, CPU ≥ 90 °C en dos lecturas seguidas, disco ≥ 60 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. La ficha dibuja una mini-gráfica de CPU y RAM de las últimas 2 h. |
 | **Tailscale (opcional)** | Conectado o no, conexión directa o por relé, nodo de salida y última vez visto. |
 | **Equipo midiendo (opcional)** | Un patrón de `pgrep -f` por equipo: mientras haya un proceso que case, sale «midiendo» en la tira y en la ficha. |
 | **Pendientes de la misión (opcional)** | Lee un Markdown con secciones `## N. Título` y muestra como Info las que siguen sin respuesta, con su recuento en la ficha. |
@@ -181,6 +182,7 @@ flowchart LR
 | `app/` → `PanelEquipos.exe` | C# (.NET 8, WinForms) | Windows del equipo principal | El icono, la tira y la ficha son ventanas de Windows. |
 | `recolector.sh` | Bash | Ubuntu del equipo principal | Allí están las claves y los alias SSH. Lanza todas las sondas en paralelo y fusiona las cuotas por cuenta. |
 | `recursos.ps1` | PowerShell | Windows de cada equipo | CPU, RAM, GPU, disco, E/S, red, temperaturas y nodo de salida se leen desde Windows. |
+| `recursos-linux.py` | Python | Equipos con Linux nativo | Lo mismo que `recursos.ps1`, leído de `/proc` y `/sys` sin privilegios. |
 | `colgados.ps1` | PowerShell | Windows de cada equipo | Filtro común de PowerShell colgados: la sonda lo usa para contarlos y `accion.sh` para cerrarlos, así los dos ven los mismos procesos. |
 | `accion.sh` | Bash | Ubuntu del equipo principal | Acciones que se piden desde la ficha (hoy, `accion.sh cerrar-colgados <equipo> <máximo> <acceso>`). Usa la misma vía que la sonda: SSH o, en el equipo local, el PowerShell de Windows. |
 | `cuota.sh` | Bash | Ubuntu de cada equipo | Claude Code y Codex guardan cuentas, cuotas y sesiones en `~/.claude` y `~/.codex`. |
@@ -199,6 +201,7 @@ flowchart LR
 - Un alias en `~/.ssh/config` del Ubuntu del equipo principal.
 - Para las cuotas: WSL (por defecto `Ubuntu`, o la distro del campo `distro`) con `jq`, y Claude Code o Codex en ella.
 - Para la GPU: `nvidia-smi` (con otras GPU se usan los contadores de Windows, más lentos).
+- Con Linux nativo, en lugar de Windows y WSL: servidor SSH, `python3` y `jq`.
 
 Los equipos sin SSH (un móvil, por ejemplo) solo tienen sentido con Tailscale: muestran su estado en el tailnet.
 
@@ -256,6 +259,7 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 | `midiendo` | Opcional. Patrón de `pgrep -f` que se busca en el Ubuntu de ese equipo. Mientras case con algún proceso, la tira y la ficha muestran «midiendo» en ese equipo. Sin patrón no se muestra nada. |
 | `pendientes` | Opcional. Ruta (admite `~/`) de un Markdown en el Ubuntu de ese equipo con los pendientes de una misión. También vale `{"archivo": "<ruta>"}`. |
 | `temp_zona` | Opcional. Zona térmica ACPI de Windows (por ejemplo `THRM`) que se ha comprobado a mano como temperatura del procesador de ese equipo. Solo se usa si no hay sensor del fabricante. Ver [Temperaturas](#temperaturas). |
+| `sistema` | Opcional. `"linux"` si el equipo remoto es Linux nativo: se lee por SSH sin PowerShell ni WSL. Por defecto, `"windows"`. |
 
 Ejemplo con los dos campos opcionales nuevos:
 
@@ -281,7 +285,7 @@ Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se gu
 
 ### Temperaturas
 
-La casilla CPU muestra la temperatura del procesador («63°») y la casilla Disco la del disco de `C:` («41° · 376 GB libres»). Solo se muestran si la fuente es fiable; si no, la casilla no lleva temperatura (nunca un valor inventado). Es la del **chip**, no la de la carcasa: un procesador de portátil en reposo a 60–75 °C es normal aunque el equipo esté frío al tacto.
+La casilla CPU muestra la temperatura del procesador («63° · 20 hilos») y la casilla Disco la del disco de `C:` («41° · 376 GB libres»). Solo se muestran si la fuente es fiable; si no, la casilla no lleva temperatura (nunca un valor inventado). Es la del **chip**, no la de la carcasa: un procesador de portátil en reposo a 60–75 °C es normal aunque el equipo esté frío al tacto.
 
 | Fuente | Dónde | Notas |
 |---|---|---|
@@ -333,6 +337,7 @@ Un aviso silenciado (1 h, 8 h o 24 h) no cuenta en la barra, la tira, la insigni
 - `↺`: la ventana de esa cuota ya se ha reiniciado desde la última lectura.
 - «1 olvidada · 2 d» junto a las sesiones: una sesión en espera y sin actividad desde hace 2 días.
 - «a este ritmo, se agota jue 18:00» junto al reinicio: al ritmo de las últimas 24 h de lecturas, la semanal llega al 100 % antes de reiniciarse. No sale si no se agota antes o si hay pocos datos (menos de 4 lecturas en 3 h).
+- `CPU 23%` y debajo `20 hilos`: el porcentaje es sobre el total de hilos (procesadores lógicos) del equipo. El modelo va en pequeño en la cabecera de la tarjeta, si cabe entero; al pasar el ratón por la casilla salen el nombre completo, los núcleos y los hilos.
 - La línea fina al pie de cada tarjeta de métricas (CPU, RAM, GPU, disco, E/S y red) son sus últimas 2 h. Los porcentajes van en escala 0–100 y en el color del tramo actual; la red no tiene techo fijo, así que se escala a su propio máximo de la ventana y va en color neutro.
 - «midiendo»: en ese equipo hay un proceso que casa con su patrón `midiendo`.
 - Los equipos desconectados no salen en la tira; en la ficha aparecen como «Desconectado · visto hace X» (con Tailscale) o «No responde» (sin él).
@@ -348,7 +353,8 @@ Un aviso silenciado (1 h, 8 h o 24 h) no cuenta en la barra, la tira, la insigni
 | Cuenta y cuota de Codex | El correo y el plan de `~/.codex/auth.json` (sin copiar el token) y `rate_limits` del último `rollout-*.jsonl`. |
 | Sesiones y subagentes de Codex | Procesos `codex` mediante `/proc/<pid>/comm` y `cmdline` delimitado por NUL (excluye `app-server` y `codex-linux-sandbox` de sesiones, pero registra procesos totales y workers `exec`); trabajando = descriptores de rollout abiertos en `/proc/<pid>/fd` cuyo último turno empezó y no ha terminado. |
 | Sesiones de Antigravity (AGY) | Procesos `agy` mediante `/proc/<pid>/fd` (`presence/*.lock` y `conversations/*.db*`) cruzados en solo lectura con `~/.gemini/antigravity-cli/conversation_summaries.db` (no lee títulos ni contenido de conversaciones y no crea ficheros `-wal`/`-shm`). |
-| Recursos | Contadores CIM de Windows (independientes del idioma) y `nvidia-smi`. |
+| Recursos | Contadores CIM de Windows (independientes del idioma) y `nvidia-smi`. En Linux nativo, `/proc` y `/sys`. |
+| Modelo, núcleos e hilos de CPU | `Win32_Processor` en Windows y `/proc/cpuinfo` en Linux nativo. Son los del equipo, no los que `.wslconfig` asigne a WSL. |
 | Temperaturas | CPU: sensor de la BIOS de HP, interfaz ATKACPI de ASUS o la zona ACPI de `temp_zona`. Disco: SMART del disco de `C:`. |
 | Red | `tailscale.exe status --json`, si está instalado. Sin él, un equipo cuenta como conectado si ha respondido en esta lectura. |
 | Sesiones olvidadas | Claude: sesión viva que no está `busy`; su última actividad es lo más reciente entre el arranque del proceso, `statusUpdatedAt` y la última escritura de su transcripción. Codex: procesos interactivos (ni `exec` ni `app-server`), cada uno con los rollouts interactivos de su carpeta creados después de arrancar; ante la duda no se marca. |
@@ -368,6 +374,7 @@ agent-fleet-monitor/
 ├── recolector.sh                orquesta las sondas y devuelve un único JSON
 ├── cuota.sh                     sonda de Ubuntu: cuentas, cuotas (5 h y 7 d), sesiones y subagentes
 ├── recursos.ps1                 sonda de Windows: recursos, GPU, temperaturas, red y nodo de salida
+├── recursos-linux.py            sonda de Linux nativo: lo mismo, desde /proc y /sys
 ├── colgados.ps1                 filtro común de PowerShell colgados (sonda y accion.sh)
 ├── accion.sh                    acciones desde la ficha: cerrar PowerShell colgados
 ├── consulta.py                  resumen opcional en terminal (`python3 consulta.py`)
@@ -398,7 +405,7 @@ agent-fleet-monitor/
 ~/.dotnet/dotnet publish app/PanelEquipos.csproj -c Release -o app/out
 
 # Pruebas
-bash -n cuota.sh recolector.sh accion.sh obsidian.sh && python3 -m py_compile consulta.py
+bash -n cuota.sh recolector.sh accion.sh obsidian.sh && python3 -m py_compile consulta.py recursos-linux.py
 python3 -m unittest discover -s tests -v
 ~/.dotnet/dotnet test app/PanelEquipos.Core.Tests
 

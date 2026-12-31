@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace PanelEquipos;
 
@@ -41,6 +42,19 @@ public static class Texto
 
     public static string PctEsp(double? pct) =>
         pct is null ? "—" : $"{Math.Round(pct.Value).ToString("0", CultureInfo.InvariantCulture)} %";
+
+    /// Modelo del procesador sin marca ni relleno: "i7-1280P", "Ultra 9 285HX", "Threadripper PRO 9985WX".
+    public static string? CpuCorta(string? nombre)
+    {
+        if (string.IsNullOrWhiteSpace(nombre)) return null;
+        string n = Regex.Replace(nombre, @"\((R|TM|C)\)", "", RegexOptions.IgnoreCase);
+        n = Regex.Replace(n, @"\s+(@|with\s).*$", "");
+        n = Regex.Replace(n, @"\b(\d+th Gen|\d+-Cores?|CPU|Processor)(?=\s|$)", "");
+        n = Regex.Replace(n, @"\s+", " ").Trim();
+        n = Regex.Replace(n, @"^(Intel|AMD) ", "");
+        n = Regex.Replace(n, @"^Core (?=i\d|Ultra)|^Ryzen (?=Threadripper)", "");
+        return n.Length > 0 ? n : null;
+    }
 
     /// "12 s", "5 min", "79 min", "3 h", "2 d" (minutos hasta 2 h: mas preciso).
     public static string Edad(long segundos)

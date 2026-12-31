@@ -54,7 +54,7 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 
 ## When does it make sense?
 
-**Hard requirement:** Windows 10 or 11 with WSL2, and Claude Code or Codex used **inside Ubuntu (WSL)**. The probes read `~/.claude` and `~/.codex` from that Ubuntu. If you run the agents on native Windows, macOS or Linux, the monitor will not find their data.
+**Hard requirement:** Windows 10 or 11 with WSL2, and Claude Code or Codex used **inside Ubuntu (WSL)**. The probes read `~/.claude` and `~/.codex` from that Ubuntu. If you run the agents on native Windows or macOS, the monitor will not find their data. A remote machine running native Linux also works (see the table).
 
 | Your setup | Applies? | What you get |
 |---|---|---|
@@ -62,7 +62,8 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 | Several Windows machines on the same LAN, with SSH | Yes | All of the above per machine, in one view. A machine that does not answer shows "No responde" (not responding), but you cannot tell whether it is off or SSH is failing. |
 | Several machines in a Tailscale tailnet | **The intended use** | Plus: online or offline and since when, direct or relayed connection, exit node, and SSH access from any network without opening ports. |
 | Machines without SSH in the tailnet (phone, tablet) | Status only | Whether they are online and how. |
-| Remote machines running Linux or macOS | No | The remote probes need Windows (PowerShell) with WSL. |
+| Remote machines running native Linux | Yes, with `"sistema": "linux"` | Resources, accounts, quotas and sessions, straight over SSH. |
+| Remote machines running macOS | No | The probes read `/proc` or PowerShell. |
 | Claude Code or Codex outside WSL | No | Their data is not where `cuota.sh` looks for it. |
 
 **What Tailscale adds:** knowing whether a machine is on even when it does not answer, when it was last seen, how it is connected and which exit node it uses. Without Tailscale, the monitor shows whatever answers over SSH and nothing else.
@@ -75,7 +76,7 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 | **Sessions, processes and Antigravity (AGY)** | Fleet-wide active count (`N trab. · Mp` / `Nt`) in the taskbar, strip and card header; discreet `Np` process count next to each machine name; per-service breakdown of interactive sessions, non-interactive workers (`claude -p`, `codex exec`, `agy -p`), `+N` working subagents and total OS processes; native Antigravity CLI tracking (`Antigravity` in the detail card, `AGY` in compact views). |
 | **Forgotten sessions** | Claude, Codex or Antigravity sessions that have been waiting with no activity for more than 24 h: "1 olvidada · 2 d" (1 forgotten · 2 d) next to the sessions and an Info alert. |
 | **Quota forecast** | From the app's own reading history it estimates the pace of each account's weekly window. If at that pace it runs out before the reset, the card says so next to the reset: "a este ritmo, se agota jue 18:00" (at this pace, runs out Thu 18:00). |
-| **Resources** | CPU, RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. CPU and disk temperature only where the source is reliable (see [Temperatures](#temperatures)). Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, CPU ≥ 90 °C over two consecutive reads, disk ≥ 60 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. The card draws a CPU and RAM sparkline for the last 2 h. |
+| **Resources** | CPU (load, threads and model), RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. CPU and disk temperature only where the source is reliable (see [Temperatures](#temperatures)). Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, CPU ≥ 90 °C over two consecutive reads, disk ≥ 60 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. The card draws a CPU and RAM sparkline for the last 2 h. |
 | **Tailscale (optional)** | Online or not, direct or relayed connection, exit node and last seen. |
 | **Machine measuring (optional)** | A `pgrep -f` pattern per machine: while a process matches it, "midiendo" (measuring) shows on the strip and the card. |
 | **Mission to-dos (optional)** | Reads a Markdown file with `## N. Title` sections and shows the unanswered ones as Info, with their count on the card. |
@@ -183,6 +184,7 @@ flowchart LR
 | `app/` → `PanelEquipos.exe` | C# (.NET 8, WinForms) | Windows on the main machine | The icon, strip and card are Windows windows. |
 | `recolector.sh` | Bash | Ubuntu on the main machine | The SSH keys and aliases live there. It runs every probe in parallel and merges quotas per account. |
 | `recursos.ps1` | PowerShell | Windows on each machine | CPU, RAM, GPU, disk, I/O, network, temperatures and exit node are read from Windows. |
+| `recursos-linux.py` | Python | Machines running native Linux | Same as `recursos.ps1`, read from `/proc` and `/sys` without privileges. |
 | `colgados.ps1` | PowerShell | Windows on each machine | Shared filter for hung PowerShell processes: the probe uses it to count them and `accion.sh` to close them, so both see the same processes. |
 | `accion.sh` | Bash | Ubuntu on the main machine | Actions requested from the card (currently `accion.sh cerrar-colgados <machine> <maximum> <access>`). Same route as the probe: SSH or, on the local machine, Windows PowerShell. |
 | `cuota.sh` | Bash | Ubuntu on each machine | Claude Code and Codex keep accounts, quotas and sessions in `~/.claude` and `~/.codex`. |
@@ -201,6 +203,7 @@ flowchart LR
 - An alias in `~/.ssh/config` on the main machine's Ubuntu.
 - For quotas: WSL (`Ubuntu` by default, or the `distro` field) with `jq`, and Claude Code or Codex in it.
 - For the GPU: `nvidia-smi` (other GPUs fall back to the slower Windows counters).
+- On native Linux, instead of Windows and WSL: an SSH server, `python3` and `jq`.
 
 Machines without SSH (a phone, for instance) only make sense with Tailscale: they show their status in the tailnet.
 
@@ -258,6 +261,7 @@ cp statusline/statusline-command.sh ~/.claude/statusline-command.sh
 | `midiendo` | Optional. A `pgrep -f` pattern looked up in that machine's Ubuntu. While it matches a process, the strip and the card show "midiendo" (measuring) on that machine. No pattern, nothing shown. |
 | `pendientes` | Optional. Path (`~/` allowed) of a Markdown file in that machine's Ubuntu holding a mission's to-dos. `{"archivo": "<path>"}` also works. |
 | `temp_zona` | Optional. Windows ACPI thermal zone (for example `THRM`) that has been checked by hand as that machine's CPU temperature. Used only when there is no vendor sensor. See [Temperatures](#temperatures). |
+| `sistema` | Optional. `"linux"` if the remote machine runs native Linux: it is read over SSH without PowerShell or WSL. Defaults to `"windows"`. |
 
 Example with the two new optional fields:
 
@@ -283,7 +287,7 @@ Preferences are changed in **Preferencias…** (tray menu) and saved atomically 
 
 ### Temperatures
 
-The CPU cell shows the processor temperature ("63°") and the Disk cell the temperature of the `C:` disk ("41° · 376 GB libres"). They appear only when the source is reliable; otherwise the cell carries no temperature (never a made-up value). It is the **chip** temperature, not the case: an idle laptop CPU at 60–75 °C is normal even when the machine feels cool.
+The CPU cell shows the processor temperature ("63° · 20 hilos") and the Disk cell the temperature of the `C:` disk ("41° · 376 GB libres"). They appear only when the source is reliable; otherwise the cell carries no temperature (never a made-up value). It is the **chip** temperature, not the case: an idle laptop CPU at 60–75 °C is normal even when the machine feels cool.
 
 | Source | Where | Notes |
 |---|---|---|
@@ -335,6 +339,7 @@ A silenced alert (1 h, 8 h or 24 h) does not count on the taskbar, the strip, th
 - `↺`: that quota window has already reset since the last read.
 - "1 olvidada · 2 d" next to the sessions: one session waiting with no activity for 2 days.
 - "a este ritmo, se agota jue 18:00" next to the reset: at the pace of the last 24 h of readings, the weekly window reaches 100 % before it resets. Not shown if it does not run out earlier or with too little data (fewer than 4 readings over 3 h).
+- `CPU 23%` with `20 hilos` below: the percentage is over the machine's total threads (logical processors). The model goes in small print in the card header when it fits whole; hover over the cell for the full name, cores and threads.
 - The thin line at the bottom of each metric card (CPU, RAM, GPU, disk, I/O and network) is its last 2 h. Percentages use a 0–100 scale in the colour of the current band; network has no fixed ceiling, so it is scaled to its own peak in the window and drawn in a neutral colour.
 - "midiendo": a process on that machine matches its `midiendo` pattern.
 - Offline machines are hidden from the strip; the card lists them as "Desconectado · visto hace X" (offline · last seen X ago) with Tailscale, or "No responde" without it.
@@ -350,7 +355,8 @@ A silenced alert (1 h, 8 h or 24 h) does not count on the taskbar, the strip, th
 | Codex account and quota | The email and plan from `~/.codex/auth.json` (the token is never copied) and `rate_limits` from the latest `rollout-*.jsonl`. |
 | Codex sessions and subagents | `codex` processes via `/proc/<pid>/comm` and NUL-delimited `cmdline` (excluding `app-server` and `codex-linux-sandbox` from session count while reporting total processes and `exec` workers); working = open rollout FDs in `/proc/<pid>/fd` whose last turn started and has not finished. |
 | Antigravity (AGY) sessions | `agy` processes via `/proc/<pid>/fd` (`presence/*.lock` and `conversations/*.db*`) cross-referenced read-only against `~/.gemini/antigravity-cli/conversation_summaries.db` (never reads titles or conversation content, and never creates `-wal`/`-shm` files). |
-| Resources | Windows CIM counters (language-independent) and `nvidia-smi`. |
+| Resources | Windows CIM counters (language-independent) and `nvidia-smi`. On native Linux, `/proc` and `/sys`. |
+| CPU model, cores and threads | `Win32_Processor` on Windows and `/proc/cpuinfo` on native Linux. They are the machine's own, not what `.wslconfig` assigns to WSL. |
 | Temperatures | CPU: HP BIOS sensor, ASUS ATKACPI interface or the ACPI zone in `temp_zona`. Disk: SMART of the `C:` disk. |
 | Network | `tailscale.exe status --json`, if installed. Without it, a machine counts as online if it answered in this read. |
 | Forgotten sessions | Claude: a live session that is not `busy`; its last activity is the latest of process start, `statusUpdatedAt` and the last write to its transcript. Codex: interactive processes (neither `exec` nor `app-server`), each with the interactive rollouts of its folder created after it started; when in doubt it is not flagged. |
@@ -370,6 +376,7 @@ agent-fleet-monitor/
 ├── recolector.sh                runs the probes and returns one JSON document
 ├── cuota.sh                     Ubuntu probe: accounts, quotas (5 h & 7 d), sessions and subagents
 ├── recursos.ps1                 Windows probe: resources, GPU, temperatures, network and exit node
+├── recursos-linux.py            native Linux probe: the same, from /proc and /sys
 ├── colgados.ps1                 shared filter for hung PowerShell processes (probe and accion.sh)
 ├── accion.sh                    actions from the card: close hung PowerShell processes
 ├── consulta.py                  optional terminal summary CLI (`python3 consulta.py`)
@@ -400,7 +407,7 @@ agent-fleet-monitor/
 ~/.dotnet/dotnet publish app/PanelEquipos.csproj -c Release -o app/out
 
 # Tests
-bash -n cuota.sh recolector.sh accion.sh obsidian.sh && python3 -m py_compile consulta.py
+bash -n cuota.sh recolector.sh accion.sh obsidian.sh && python3 -m py_compile consulta.py recursos-linux.py
 python3 -m unittest discover -s tests -v
 ~/.dotnet/dotnet test app/PanelEquipos.Core.Tests
 
