@@ -92,8 +92,10 @@ public sealed class Recursos
     [JsonPropertyName("disco_activo")] public double? DiscoActivo { get; set; }
     [JsonPropertyName("disco_lee")] public long? DiscoLee { get; set; }
     [JsonPropertyName("disco_esc")] public long? DiscoEsc { get; set; }
+    [JsonPropertyName("disco_info"), JsonConverter(typeof(ObjetoTolerante<DiscoInfo>))] public DiscoInfo? DiscoInfo { get; set; }
     [JsonPropertyName("red_rx")] public long? RedRx { get; set; }
     [JsonPropertyName("red_tx")] public long? RedTx { get; set; }
+    /// <summary>Velocidad del enlace de red en bits/s (con Wi-Fi, la negociada en ese momento).</summary>
     [JsonPropertyName("red_bw")] public long? RedBw { get; set; }
     [JsonPropertyName("gpu")] public Gpu? Gpu { get; set; }
     /// <summary>Temperaturas de procesador y disco (solo de fuentes comprobadas; null si no hay).</summary>
@@ -211,6 +213,10 @@ public sealed class Gpu
     [JsonPropertyName("vram_usada")] public double? VramUsada { get; set; }
     [JsonPropertyName("vram_tot")] public double? VramTot { get; set; }
     [JsonPropertyName("temp")] public double? Temp { get; set; }
+    /// <summary>Grados que faltan para la temperatura maxima de trabajo, vatios y tope de vatios de la tarjeta.</summary>
+    [JsonPropertyName("temp_margen")] public double? TempMargen { get; set; }
+    [JsonPropertyName("vatios")] public double? Vatios { get; set; }
+    [JsonPropertyName("vatios_max")] public double? VatiosMax { get; set; }
     /// La sonda lo dice explicitamente (NVIDIA: true; contador 3D generico: false).
     [JsonPropertyName("dedicada")] public bool? Dedicada { get; set; }
 
@@ -218,6 +224,19 @@ public sealed class Gpu
     /// Sin dato explicito, solo cuenta como dedicada si tiene VRAM o temperatura
     /// (el uso > 0 de una integrada no la convierte en dedicada).
     [JsonIgnore] public bool EsDedicada => Dedicada ?? (VramTot is > 0 || Temp != null);
+}
+
+/// Modelo y conexion del disco del sistema (ver <see cref="Texto.ConexionDisco"/>).
+public sealed class DiscoInfo
+{
+    [JsonPropertyName("nombre")] public string? Nombre { get; set; }
+    /// "nvme", "sata", "raid" (volumen del controlador) o null.
+    [JsonPropertyName("bus")] public string? Bus { get; set; }
+    /// Generacion y carriles PCIe con los que esta conectado ahora.
+    [JsonPropertyName("gen")] public int? Gen { get; set; }
+    [JsonPropertyName("carriles")] public int? Carriles { get; set; }
+    /// Discos fisicos que lo forman (RAID por software de Linux).
+    [JsonPropertyName("unidades")] public int? Unidades { get; set; }
 }
 
 /// Temperaturas que la sonda considera fiables (ver recursos.ps1): el procesador

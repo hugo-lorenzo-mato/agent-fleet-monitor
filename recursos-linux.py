@@ -1,6 +1,7 @@
 """Lectura sin privilegios de un equipo Linux nativo para Agent Fleet Monitor."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,14 +26,34 @@ def sample():
                       disco_activo=int(disk[9]))
     return time.monotonic(), values
 
+def vatios(texto):
+    """nvidia-smi escribe [N/A] si la tarjeta no informa del dato."""
+    try:
+        return round(float(texto))
+    except ValueError:
+        return None
+
+def margen_gpu(temp):
+    """Grados hasta el máximo de trabajo: los controladores nuevos dan el margen y los antiguos el máximo."""
+    try:
+        q = subprocess.check_output(["nvidia-smi", "-q", "-d", "TEMPERATURE"],
+                                    stderr=subprocess.DEVNULL, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if margen := re.search(r"GPU T\.Limit Temp\s*:\s*(-?\d+)", q):
+        return int(margen[1])
+    tope = re.search(r"GPU Max Operating Temp\s*:\s*(\d+)", q)
+    return int(tope[1]) - temp if tope else None
+
 def gpu():
     try:
-        query = "name,utilization.gpu,memory.used,memory.total,temperature.gpu"
+        query = "name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.max_limit"
         raw = subprocess.check_output(["nvidia-smi", "--query-gpu="+query,
             "--format=csv,noheader,nounits"], stderr=subprocess.DEVNULL, text=True, timeout=3)
-        name, load, used, total, temp = raw.splitlines()[0].split(", ")
+        name, load, used, total, temp, power, power_max = raw.splitlines()[0].split(", ")
         return dict(nombre=name, pct=int(load), vram_usada=round(float(used)/1024, 1),
-                    vram_tot=round(float(total)/1024, 1), temp=int(temp), dedicada=True)
+                    vram_tot=round(float(total)/1024, 1), temp=int(temp), temp_margen=margen_gpu(int(temp)),
+                    vatios=vatios(power), vatios_max=vatios(power_max), dedicada=True)
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
 
@@ -44,6 +65,33 @@ def procesador():
     nucleos = {(c["physical id"], c["core id"]) for c in cpus if "physical id" in c and "core id" in c}
     return dict(cpu_nombre=(cpus[0].get("model name") if cpus else None) or None,
                 cpu_nucleos=len(nucleos) or None, cpu_hilos=len(cpus) or None)
+
+def discos(bloque):
+    """Discos físicos bajo un dispositivo de bloque (particiones, RAID por software o LVM)."""
+    bloque = bloque.resolve()
+    if (bloque/"partition").exists():
+        bloque = bloque.parent
+    miembros = sorted((bloque/"slaves").glob("*"))
+    return {d for m in miembros for d in discos(m)} if miembros else {bloque}
+
+def info_disco(bloque):
+    """Modelo y conexión del disco de /. Con varios, la conexión más lenta."""
+    fisicos = sorted(d for d in discos(bloque) if (d/"device").exists())
+    if not fisicos:
+        return None
+    modelos = [read(d/"device/model") for d in fisicos]
+    nombres = [f"{modelos.count(m)} × {m}" if modelos.count(m) > 1 else m for m in dict.fromkeys(modelos) if m]
+    info = dict(nombre=" + ".join(nombres) or None, bus=None, gen=None, carriles=None, unidades=len(fisicos))
+    if all(d.name.startswith("nvme") for d in fisicos):
+        info["bus"] = "nvme"
+        gts = {"2.5": 1, "5.0": 2, "8.0": 3, "16.0": 4, "32.0": 5, "64.0": 6}
+        enlaces = [(gts.get(read(d/"device/device/current_link_speed").split(" ")[0]),
+                    read(d/"device/device/current_link_width")) for d in fisicos]
+        if all(g and c.isdigit() and int(c) > 0 for g, c in enlaces):
+            info["gen"], info["carriles"] = min(((g, int(c)) for g, c in enlaces), key=lambda e: 2**e[0]*e[1])
+    elif all("/ata" in str(d) for d in fisicos):
+        info["bus"] = "sata"
+    return info
 
 dev = os.stat("/").st_dev
 block = Path(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}")
@@ -72,6 +120,7 @@ for sensor in Path("/sys/class/hwmon").glob("hwmon*"):
     if kind == "nvme" and label == "Composite":
         temps["disco"] = max(c, temps.get("disco", 0))
 result["temp"] = temps
+result["disco_info"] = info_disco(block)
 result.update(procesador())
 mem = {s.split(":")[0]: int(s.split()[1]) for s in read("/proc/meminfo").splitlines()}
 disk = shutil.disk_usage("/")

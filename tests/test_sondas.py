@@ -170,6 +170,66 @@ class CuotaSh(unittest.TestCase):
         for campo in ("cpu_nombre", "cpu_nucleos", "cpu_hilos"):
             self.assertRegex(texto, rf"(?m)^  {campo}\s*=")
 
+    def test_recursos_ps1_informa_de_los_maximos(self):
+        texto = (RAIZ / "recursos.ps1").read_text(encoding="utf-8")
+        for campo in ("red_bw", "disco_info"):
+            self.assertRegex(texto, rf"(?m)^  {campo}\s*=")
+        for campo in ("temp_margen", "vatios", "vatios_max"):
+            self.assertRegex(texto, rf"[;{{] {campo} = ")
+        # enforced.power.limit cambia solo en los portatiles: no sirve de maximo.
+        self.assertIn("power.draw,power.max_limit --format", texto)
+        # Consultar Win32_PnPEntity sin -ClientOnly recorre todos los dispositivos: 2-4 s por sonda.
+        self.assertNotRegex(texto, r"Get-CimInstance[^\n]*Win32_PnPEntity")
+
+    def sonda_linux(self):
+        """Funciones de recursos-linux.py sin ejecutar la lectura."""
+        codigo = (RAIZ / "recursos-linux.py").read_text(encoding="utf-8").split("\ndev = os.stat")[0]
+        ambito = {}
+        exec(compile(codigo, "recursos-linux.py", "exec"), ambito)
+        return ambito
+
+    def disco_falso(self, raiz, nombre, modelo, enlace=None):
+        controladora = raiz / "pci" / nombre
+        (controladora / "pcie").mkdir(parents=True)
+        (controladora / "model").write_text(modelo + "   \n")
+        (controladora / "device").symlink_to("pcie")
+        if enlace:
+            (controladora / "pcie/current_link_speed").write_text(enlace[0] + "\n")
+            (controladora / "pcie/current_link_width").write_text(enlace[1] + "\n")
+        disco = raiz / "block" / nombre
+        (disco / f"{nombre}p1").mkdir(parents=True)
+        (disco / f"{nombre}p1/partition").write_text("1\n")
+        (disco / "device").symlink_to(controladora)
+        return disco / f"{nombre}p1"
+
+    def test_recursos_linux_conexion_del_disco(self):
+        info = self.sonda_linux()["info_disco"]
+        with tempfile.TemporaryDirectory() as t:
+            raiz = Path(t)
+            a = self.disco_falso(raiz, "nvme0n1", "SSD", ("32.0 GT/s PCIe", "4"))
+            b = self.disco_falso(raiz, "nvme1n1", "SSD", ("16.0 GT/s PCIe", "4"))
+            self.assertEqual(info(a), dict(nombre="SSD", bus="nvme", gen=5, carriles=4, unidades=1))
+            md = raiz / "block/md0"
+            (md / "md0p1").mkdir(parents=True)
+            (md / "md0p1/partition").write_text("1\n")
+            (md / "slaves").mkdir()
+            for p in (a, b):
+                (md / "slaves" / p.name).symlink_to(p)
+            # RAID por software: los dos discos y la conexion mas lenta.
+            self.assertEqual(info(md / "md0p1"), dict(nombre="2 × SSD", bus="nvme", gen=4, carriles=4, unidades=2))
+            c = self.disco_falso(raiz, "nvme2n1", "Otro", ("Unknown", "0"))
+            self.assertEqual(info(c), dict(nombre="Otro", bus="nvme", gen=None, carriles=None, unidades=1))
+            self.assertIsNone(info(raiz / "block/no-existe"))
+
+    def test_recursos_linux_margen_de_la_gpu(self):
+        margen = self.sonda_linux()["margen_gpu"]
+        casos = (("GPU Current Temp : 42 C\nGPU T.Limit Temp : 45 C\nGPU Max Operating T.Limit Temp : 0 C", 45),
+                 ("GPU Current Temp : 59 C\nGPU Max Operating Temp : 87 C", 28),
+                 ("GPU Current Temp : 25 C\nGPU Max Operating Temp : N/A", None))
+        for texto, esperado in casos:
+            with mock.patch("subprocess.check_output", return_value=texto):
+                self.assertEqual(margen(59 if esperado == 28 else 42), esperado)
+
     def test_recursos_linux_en_este_equipo(self):
         salida = subprocess.run(["python3", str(RAIZ / "recursos-linux.py")], capture_output=True,
                                 text=True, timeout=30, check=True).stdout

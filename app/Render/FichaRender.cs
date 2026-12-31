@@ -841,25 +841,38 @@ internal sealed class FichaRender
             celdas.Add(("GPU", Formato.Pct(gp.Pct), sub, sev));
         }
         else if (_ranuras?.Contains("gpu") == true) celdas.Add(("GPU", "—", "", null));
-        string discoSub = r.DiscoLibre is double dl
-            ? (dl >= 1000 ? $"{(dl / 1000.0).ToString("0.#", Formato.Es)} TB libres" : $"{dl:0} GB libres") : "";
+        // Subtitulos con el maximo del equipo, del mas claro al mas corto: se usa el primero que cabe entero
+        // y, si no cabe ninguno, el normal (el maximo esta tambien en el tooltip de la casilla).
+        var conMaximo = new Dictionary<string, string[]>();
         // Delante: si el texto no cabe se corta por el final y la temperatura se sigue viendo.
-        if (r.Temp?.Disco is double td) discoSub = $"{td:0}°" + (discoSub.Length > 0 ? " · " + discoSub : "");
+        string discoSub = r.Temp?.Disco is double td ? $"{td:0}°" : "";
+        if (r.DiscoLibre is double dl)
+        {
+            string deTotal = $"{discoSub} {PanelEquipos.Texto.EspacioLibre(dl, r.DiscoTot, "/")}".Trim();
+            conMaximo["DISCO"] = new[] { deTotal, deTotal.Replace(" GB", "G").Replace(" TB", "T") };
+            if (discoSub.Length > 0) discoSub += " · ";
+            discoSub += PanelEquipos.Texto.EspacioLibre(dl, null);
+        }
         celdas.Add(("DISCO", Formato.Pct(r.DiscoPct), discoSub, Max(PanelEquipos.Avisos.NivelDisco(r, u), SevAviso(avisosRec, "tempdisco"))));
         if (r.DiscoActivo is double da)
             celdas.Add(("E/S", Formato.Pct(da), $"↓{Formato.TasaCorta(r.DiscoLee)} ↑{Formato.TasaCorta(r.DiscoEsc)}", Avisos_NivelCarga(da)));
         else if (_ranuras?.Contains("es") == true) celdas.Add(("E/S", "—", "", null));
         if (r.RedRx != null)
-            celdas.Add(("RED", $"↓{Formato.TasaCorta(r.RedRx)}", $"↑{Formato.TasaCorta(r.RedTx)}", null));
+        {
+            string sube = $"↑{Formato.TasaCorta(r.RedTx)}";
+            celdas.Add(("RED", $"↓{Formato.TasaCorta(r.RedRx)}", sube, null));
+            if (PanelEquipos.Texto.TopeRed(r.RedBw) is string tope) conMaximo["RED"] = new[] { $"{sube} · máx {tope}" };
+        }
         else if (_ranuras?.Contains("red") == true) celdas.Add(("RED", "—", "", null));
 
         int gap = l.S(7), n = celdas.Count;
-        int cellW = (w - 2 * pad - (n - 1) * gap) / n;
+        int cellW = (w - 2 * pad - (n - 1) * gap) / n, wSub = cellW - l.S(16);
         Font fMi = l.F("micro");
         for (int k = 0; k < n; k++)
         {
             int cx = x0 + pad + k * (cellW + gap);
             var (lbl, val, sub, sev) = celdas[k];
+            if (conMaximo.TryGetValue(lbl, out var cm)) sub = cm.FirstOrDefault(t => l.Ancho(t, fNp) <= wSub) ?? sub;
             Color ac = Formato.PorSeveridad(sev);
             Color cBg = sev != null ? Formato.Atenuar(ac, Formato.Tarjeta, 0.14) : Formato.Celda;
             Color cBd = sev != null ? Formato.Atenuar(ac, Formato.Tarjeta, 0.48) : Formato.Linea;
@@ -871,8 +884,8 @@ internal sealed class FichaRender
             bool vacia = val == "—";
             l.Texto(val, fBig, sev != null ? ac : vacia ? Formato.Gris : Formato.Texto, cx + cellW - l.S(8), l.YEnBase(fBig, yBaseCelda), derecha: true);
             int ySub = py + fBig.Height + l.S(2);
-            if (lbl == "CPU") l.Tip(new Rectangle(cx, y, cellW, hCeldas), TooltipCpu(r));
-            if (sub.Length > 0) l.Texto(sub, fNp, Formato.Tenue, px, ySub, cellW - l.S(16), corta: true);
+            if (!vacia) l.Tip(new Rectangle(cx, y, cellW, hCeldas), TooltipCelda(lbl, r));
+            if (sub.Length > 0) l.Texto(sub, fNp, Formato.Tenue, px, ySub, wSub, corta: true);
             if (hGraf > 0 && !vacia && MetricaDe(lbl) is string met)
             {
                 // A todo lo ancho de la tarjeta, bajo el texto: igual en todas las metricas.
@@ -897,12 +910,26 @@ internal sealed class FichaRender
         return hTotal;
     }
 
-    /// Nombre completo del procesador, nucleos fisicos e hilos (vacio si la sonda no los da).
-    static string TooltipCpu(Recursos r) => string.Join("\n", new[]
+    /// Componente y maximos de cada casilla (sin las lineas que la sonda no da; vacio si no hay ninguna).
+    static string TooltipCelda(string casilla, Recursos r)
     {
-        r.CpuNombre,
-        string.Join(" · ", new[] { r.CpuNucleos is > 0 ? $"{r.CpuNucleos} núcleos" : null, r.CpuHilos is > 0 ? $"{r.CpuHilos} hilos" : null }.OfType<string>()),
-    }.Where(t => !string.IsNullOrWhiteSpace(t)));
+        static string Junta(params string?[] t) => string.Join(" · ", t.OfType<string>());
+        string?[] lineas = casilla switch
+        {
+            "CPU" => new[] { r.CpuNombre, Junta(r.CpuNucleos is > 0 ? $"{r.CpuNucleos} núcleos" : null, r.CpuHilos is > 0 ? $"{r.CpuHilos} hilos" : null) },
+            "GPU" when r.Gpu is { } g => new[]
+            {
+                g.Nombre,
+                g.Temp is double t ? $"{t:0}°" + (g.TempMargen is double m ? m > 0 ? $" · a {m:0}° de su máximo" : " · en su máximo" : "") : null,
+                g.VatiosMax is > 0 and double wm ? (g.Vatios is double wa ? $"{wa:0} W de {wm:0} W máximo" : $"{wm:0} W máximo") : null,
+            },
+            "DISCO" => new[] { r.DiscoInfo?.Nombre, r.DiscoLibre is double dl ? PanelEquipos.Texto.EspacioLibre(dl, r.DiscoTot) : null },
+            "E/S" => new[] { r.DiscoInfo?.Nombre, PanelEquipos.Texto.ConexionDisco(r.DiscoInfo), "El % es el tiempo que el disco está ocupado" },
+            "RED" when PanelEquipos.Texto.VelocidadRed(r.RedBw) is string v => new[] { $"Conexión a {v}: máximo {PanelEquipos.Texto.TopeRed(r.RedBw)} por segundo", "Es la velocidad del enlace: con Wi-Fi varía y rinde bastante menos" },
+            _ => Array.Empty<string?>(),
+        };
+        return string.Join("\n", lineas.Where(t => !string.IsNullOrWhiteSpace(t)));
+    }
 
     Severidad? Avisos_NivelCarga(double? pct) => PanelEquipos.Avisos.NivelCarga(pct, Umbrales);
 

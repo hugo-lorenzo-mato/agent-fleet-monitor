@@ -74,7 +74,7 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 | **Sesiones, procesos y Antigravity (AGY)** | Indicador global de flota (`N trab. · Mp` / `Nt`) en la barra, la tira y la cabecera de la ficha; recuento discreto `Np` junto al nombre de cada equipo; desglose por servicio entre sesiones interactivas, workers no interactivos (`claude -p`, `codex exec`, `agy -p`), `+N` subagentes trabajando y procesos totales; soporte nativo de Antigravity CLI (`Antigravity` en la ficha, `AGY` en la barra y vistas compactas). |
 | **Sesiones olvidadas** | Sesiones de Claude, Codex o Antigravity que llevan más de 24 h en espera y sin actividad: «1 olvidada · 2 d» junto a las sesiones y un aviso Info. |
 | **Previsión de la cuota** | Con el historial de lecturas de la propia aplicación estima el ritmo de la ventana semanal de cada cuenta. Si a ese ritmo se agota antes del reinicio, la ficha lo dice junto al reinicio: «a este ritmo, se agota jue 18:00». |
-| **Recursos** | CPU (uso, hilos y modelo), RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**), E/S y red. Temperatura del procesador y del disco solo donde la fuente es fiable (ver [Temperaturas](#temperaturas)). Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, CPU ≥ 90 °C en dos lecturas seguidas, disco ≥ 60 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. La ficha dibuja una mini-gráfica de CPU y RAM de las últimas 2 h. |
+| **Recursos** | CPU (uso, hilos y modelo), RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**, con su total), E/S y red (con el máximo del enlace). Al pasar el ratón por una casilla salen el componente y sus límites (ver [Máximos](#máximos)). Temperatura del procesador y del disco solo donde la fuente es fiable (ver [Temperaturas](#temperaturas)). Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, CPU ≥ 90 °C en dos lecturas seguidas, disco ≥ 60 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. La ficha dibuja una mini-gráfica de CPU y RAM de las últimas 2 h. |
 | **Tailscale (opcional)** | Conectado o no, conexión directa o por relé, nodo de salida y última vez visto. |
 | **Equipo midiendo (opcional)** | Un patrón de `pgrep -f` por equipo: mientras haya un proceso que case, sale «midiendo» en la tira y en la ficha. |
 | **Pendientes de la misión (opcional)** | Lee un Markdown con secciones `## N. Título` y muestra como Info las que siguen sin respuesta, con su recuento en la ficha. |
@@ -285,7 +285,7 @@ Las preferencias se cambian en **Preferencias…** (menú de la bandeja) y se gu
 
 ### Temperaturas
 
-La casilla CPU muestra la temperatura del procesador («63° · 20 hilos») y la casilla Disco la del disco de `C:` («41° · 376 GB libres»). Solo se muestran si la fuente es fiable; si no, la casilla no lleva temperatura (nunca un valor inventado). Es la del **chip**, no la de la carcasa: un procesador de portátil en reposo a 60–75 °C es normal aunque el equipo esté frío al tacto.
+La casilla CPU muestra la temperatura del procesador («63° · 20 hilos») y la casilla Disco la del disco de `C:` («41° 376/934 GB libres»). Solo se muestran si la fuente es fiable; si no, la casilla no lleva temperatura (nunca un valor inventado). Es la del **chip**, no la de la carcasa: un procesador de portátil en reposo a 60–75 °C es normal aunque el equipo esté frío al tacto.
 
 | Fuente | Dónde | Notas |
 |---|---|---|
@@ -295,6 +295,19 @@ La casilla CPU muestra la temperatura del procesador («63° · 20 hilos») y la
 | SMART del disco físico de `C:` | Equipos con sonda elevada (SSH de un administrador) | Los volúmenes RAID de Intel devuelven 0 y no se muestran. |
 
 Los sobremesa sin sensor accesible desde Windows no muestran la del procesador: haría falta un controlador de terceros, que el panel no instala. El aviso de CPU exige dos lecturas seguidas porque el procesador sube y baja en segundos; la casilla solo se colorea con el aviso activo.
+
+### Máximos
+
+Las casillas llevan el máximo del equipo cuando el sistema lo da; si no, no se inventa. Al pasar el ratón por una casilla salen el componente y el detalle.
+
+| Dato | Máximo | Qué significa |
+|---|---|---|
+| Red | `máx 119M` (1 Gbps) | Velocidad del enlace, en bytes por segundo. Con Wi-Fi es la negociada en ese momento: varía con la señal y en la práctica se alcanza bastante menos. |
+| Disco | `490/934 GB libres` | Espacio total. |
+| E/S | 100 % | Es el tiempo que el disco está ocupado, no la velocidad. El tooltip añade el límite de la **conexión** (p. ej. «PCIe 4.0 x4 · hasta 7,9 GB/s»); lo que rinde el disco depende del modelo y es menor. |
+| GPU | Tooltip | Grados que faltan para su temperatura máxima de trabajo y vatios sobre el tope de la tarjeta (solo NVIDIA; algunas de portátil no dan el tope). |
+
+Sin máximo: la temperatura del procesador (no hay forma fiable de leer el límite de cada modelo; avisa según los umbrales) y la conexión de un volumen RAID de Intel, que oculta sus discos.
 
 **Reglas de avisos por defecto** (todas configurables):
 
@@ -338,7 +351,9 @@ Un aviso silenciado (1 h, 8 h o 24 h) no cuenta en la barra, la tira, la insigni
 - «1 olvidada · 2 d» junto a las sesiones: una sesión en espera y sin actividad desde hace 2 días.
 - «a este ritmo, se agota jue 18:00» junto al reinicio: al ritmo de las últimas 24 h de lecturas, la semanal llega al 100 % antes de reiniciarse. No sale si no se agota antes o si hay pocos datos (menos de 4 lecturas en 3 h).
 - `CPU 23%` y debajo `20 hilos`: el porcentaje es sobre el total de hilos (procesadores lógicos) del equipo. El modelo va en pequeño en la cabecera de la tarjeta, si cabe entero; al pasar el ratón por la casilla salen el nombre completo, los núcleos y los hilos.
-- La línea fina al pie de cada tarjeta de métricas (CPU, RAM, GPU, disco, E/S y red) son sus últimas 2 h. Los porcentajes van en escala 0–100 y en el color del tramo actual; la red no tiene techo fijo, así que se escala a su propio máximo de la ventana y va en color neutro.
+- `DISCO 47%` y debajo `490/934 GB libres`: porcentaje usado y, debajo, espacio libre sobre el total. En casillas estrechas el total se abrevia (`142/446G libres`) o queda solo en el tooltip.
+- `RED ↓138K` y debajo `↑74K · máx 80M`: bajada, subida y máximo del enlace, todo en bytes por segundo (ver [Máximos](#máximos)).
+- La línea fina al pie de cada tarjeta de métricas (CPU, RAM, GPU, disco, E/S y red) son sus últimas 2 h. Los porcentajes van en escala 0–100 y en el color del tramo actual; la red suele ir muy por debajo del máximo de su enlace, así que se escala a su propio máximo de la ventana y va en color neutro.
 - «midiendo»: en ese equipo hay un proceso que casa con su patrón `midiendo`.
 - Los equipos desconectados no salen en la tira; en la ficha aparecen como «Desconectado · visto hace X» (con Tailscale) o «No responde» (sin él).
 
@@ -354,6 +369,9 @@ Un aviso silenciado (1 h, 8 h o 24 h) no cuenta en la barra, la tira, la insigni
 | Sesiones y subagentes de Codex | Procesos `codex` mediante `/proc/<pid>/comm` y `cmdline` delimitado por NUL (excluye `app-server` y `codex-linux-sandbox` de sesiones, pero registra procesos totales y workers `exec`); trabajando = descriptores de rollout abiertos en `/proc/<pid>/fd` cuyo último turno empezó y no ha terminado. |
 | Sesiones de Antigravity (AGY) | Procesos `agy` mediante `/proc/<pid>/fd` (`presence/*.lock` y `conversations/*.db*`) cruzados en solo lectura con `~/.gemini/antigravity-cli/conversation_summaries.db` (no lee títulos ni contenido de conversaciones y no crea ficheros `-wal`/`-shm`). |
 | Recursos | Contadores CIM de Windows (independientes del idioma) y `nvidia-smi`. En Linux nativo, `/proc` y `/sys`. |
+| Máximo de red | Velocidad del enlace: `Win32_PerfFormattedData_Tcpip_NetworkInterface` en Windows y `/sys/class/net` en Linux nativo (solo por cable). |
+| Modelo y conexión del disco | `MSFT_Disk` y las propiedades PCIe de su controladora en Windows; `/sys/block` en Linux nativo, hasta los discos físicos si hay RAID por software o LVM. |
+| Límites de la GPU | `nvidia-smi`: grados que faltan para la temperatura máxima de trabajo y tope de vatios de la tarjeta. |
 | Modelo, núcleos e hilos de CPU | `Win32_Processor` en Windows y `/proc/cpuinfo` en Linux nativo. Son los del equipo, no los que `.wslconfig` asigne a WSL. |
 | Temperaturas | CPU: sensor de la BIOS de HP, interfaz ATKACPI de ASUS o la zona ACPI de `temp_zona`. Disco: SMART del disco de `C:`. |
 | Red | `tailscale.exe status --json`, si está instalado. Sin él, un equipo cuenta como conectado si ha respondido en esta lectura. |

@@ -76,7 +76,7 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 | **Sessions, processes and Antigravity (AGY)** | Fleet-wide active count (`N trab. · Mp` / `Nt`) in the taskbar, strip and card header; discreet `Np` process count next to each machine name; per-service breakdown of interactive sessions, non-interactive workers (`claude -p`, `codex exec`, `agy -p`), `+N` working subagents and total OS processes; native Antigravity CLI tracking (`Antigravity` in the detail card, `AGY` in compact views). |
 | **Forgotten sessions** | Claude, Codex or Antigravity sessions that have been waiting with no activity for more than 24 h: "1 olvidada · 2 d" (1 forgotten · 2 d) next to the sessions and an Info alert. |
 | **Quota forecast** | From the app's own reading history it estimates the pace of each account's weekly window. If at that pace it runs out before the reset, the card says so next to the reset: "a este ritmo, se agota jue 18:00" (at this pace, runs out Thu 18:00). |
-| **Resources** | CPU (load, threads and model), RAM, GPU (load, VRAM and temperature), disk (by **free** space), I/O and network. CPU and disk temperature only where the source is reliable (see [Temperatures](#temperatures)). Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, CPU ≥ 90 °C over two consecutive reads, disk ≥ 60 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. The card draws a CPU and RAM sparkline for the last 2 h. |
+| **Resources** | CPU (load, threads and model), RAM, GPU (load, VRAM and temperature), disk (by **free** space, with its total), I/O and network (with the link maximum). Hover over a cell for the component and its limits (see [Maximums](#maximums)). CPU and disk temperature only where the source is reliable (see [Temperatures](#temperatures)). Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, CPU ≥ 90 °C over two consecutive reads, disk ≥ 60 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. The card draws a CPU and RAM sparkline for the last 2 h. |
 | **Tailscale (optional)** | Online or not, direct or relayed connection, exit node and last seen. |
 | **Machine measuring (optional)** | A `pgrep -f` pattern per machine: while a process matches it, "midiendo" (measuring) shows on the strip and the card. |
 | **Mission to-dos (optional)** | Reads a Markdown file with `## N. Title` sections and shows the unanswered ones as Info, with their count on the card. |
@@ -287,7 +287,7 @@ Preferences are changed in **Preferencias…** (tray menu) and saved atomically 
 
 ### Temperatures
 
-The CPU cell shows the processor temperature ("63° · 20 hilos") and the Disk cell the temperature of the `C:` disk ("41° · 376 GB libres"). They appear only when the source is reliable; otherwise the cell carries no temperature (never a made-up value). It is the **chip** temperature, not the case: an idle laptop CPU at 60–75 °C is normal even when the machine feels cool.
+The CPU cell shows the processor temperature ("63° · 20 hilos") and the Disk cell the temperature of the `C:` disk ("41° 376/934 GB libres"). They appear only when the source is reliable; otherwise the cell carries no temperature (never a made-up value). It is the **chip** temperature, not the case: an idle laptop CPU at 60–75 °C is normal even when the machine feels cool.
 
 | Source | Where | Notes |
 |---|---|---|
@@ -297,6 +297,19 @@ The CPU cell shows the processor temperature ("63° · 20 hilos") and the Disk c
 | SMART of the physical `C:` disk | Machines with an elevated probe (administrator over SSH) | Intel RAID volumes report 0 and are not shown. |
 
 Desktops without a sensor reachable from Windows show no CPU temperature: it would need a third-party driver, which the panel does not install. The CPU alert needs two consecutive reads because the processor heats and cools within seconds; the cell is coloured only while that alert is active.
+
+### Maximums
+
+Cells carry the machine's maximum when the system reports it; otherwise nothing is made up. Hover over a cell for the component and the detail.
+
+| Metric | Maximum | What it means |
+|---|---|---|
+| Network | `máx 119M` (1 Gbps) | Link speed, in bytes per second. On Wi-Fi it is the rate negotiated at that moment: it varies with the signal and real transfers reach considerably less. |
+| Disk | `490/934 GB libres` | Total space. |
+| I/O | 100 % | It is the time the disk is busy, not its speed. The tooltip adds the limit of the **connection** (e.g. "PCIe 4.0 x4 · hasta 7,9 GB/s"); what the disk delivers depends on the model and is lower. |
+| GPU | Tooltip | Degrees left to its maximum operating temperature and watts out of the card's cap (NVIDIA only; some laptop cards do not report the cap). |
+
+No maximum: processor temperature (there is no reliable way to read each model's limit; it alerts by threshold) and the connection of an Intel RAID volume, which hides its disks.
 
 **Default alert rules** (all configurable):
 
@@ -340,7 +353,9 @@ A silenced alert (1 h, 8 h or 24 h) does not count on the taskbar, the strip, th
 - "1 olvidada · 2 d" next to the sessions: one session waiting with no activity for 2 days.
 - "a este ritmo, se agota jue 18:00" next to the reset: at the pace of the last 24 h of readings, the weekly window reaches 100 % before it resets. Not shown if it does not run out earlier or with too little data (fewer than 4 readings over 3 h).
 - `CPU 23%` with `20 hilos` below: the percentage is over the machine's total threads (logical processors). The model goes in small print in the card header when it fits whole; hover over the cell for the full name, cores and threads.
-- The thin line at the bottom of each metric card (CPU, RAM, GPU, disk, I/O and network) is its last 2 h. Percentages use a 0–100 scale in the colour of the current band; network has no fixed ceiling, so it is scaled to its own peak in the window and drawn in a neutral colour.
+- `DISCO 47%` with `490/934 GB libres` below: used percentage, then free space out of the total. In narrow cells the total is shortened (`142/446G libres`) or left to the tooltip.
+- `RED ↓138K` with `↑74K · máx 80M` below: download, upload and link maximum, all in bytes per second (see [Maximums](#maximums)).
+- The thin line at the bottom of each metric card (CPU, RAM, GPU, disk, I/O and network) is its last 2 h. Percentages use a 0–100 scale in the colour of the current band; network usually stays far below its link maximum, so it is scaled to its own peak in the window and drawn in a neutral colour.
 - "midiendo": a process on that machine matches its `midiendo` pattern.
 - Offline machines are hidden from the strip; the card lists them as "Desconectado · visto hace X" (offline · last seen X ago) with Tailscale, or "No responde" without it.
 
@@ -356,6 +371,9 @@ A silenced alert (1 h, 8 h or 24 h) does not count on the taskbar, the strip, th
 | Codex sessions and subagents | `codex` processes via `/proc/<pid>/comm` and NUL-delimited `cmdline` (excluding `app-server` and `codex-linux-sandbox` from session count while reporting total processes and `exec` workers); working = open rollout FDs in `/proc/<pid>/fd` whose last turn started and has not finished. |
 | Antigravity (AGY) sessions | `agy` processes via `/proc/<pid>/fd` (`presence/*.lock` and `conversations/*.db*`) cross-referenced read-only against `~/.gemini/antigravity-cli/conversation_summaries.db` (never reads titles or conversation content, and never creates `-wal`/`-shm` files). |
 | Resources | Windows CIM counters (language-independent) and `nvidia-smi`. On native Linux, `/proc` and `/sys`. |
+| Network maximum | Link speed: `Win32_PerfFormattedData_Tcpip_NetworkInterface` on Windows, `/sys/class/net` on native Linux (wired only). |
+| Disk model and connection | `MSFT_Disk` and the PCIe properties of its controller on Windows; `/sys/block` on native Linux, down to the physical disks behind software RAID or LVM. |
+| GPU limits | `nvidia-smi`: degrees left to the maximum operating temperature and the card's power cap. |
 | CPU model, cores and threads | `Win32_Processor` on Windows and `/proc/cpuinfo` on native Linux. They are the machine's own, not what `.wslconfig` assigns to WSL. |
 | Temperatures | CPU: HP BIOS sensor, ASUS ATKACPI interface or the ACPI zone in `temp_zona`. Disk: SMART of the `C:` disk. |
 | Network | `tailscale.exe status --json`, if installed. Without it, a machine counts as online if it answered in this read. |
