@@ -124,7 +124,12 @@ internal sealed class Ficha : Flotante
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (keyData == Keys.Escape && Fija) { Cerrar?.Invoke(); return true; }
+        if (keyData == Keys.Escape)
+        {
+            if (R.Filtro == "equipo") { R.VolverAtras(); return true; }
+            if (Fija) { Cerrar?.Invoke(); return true; }
+        }
+        if (keyData == Keys.F5) { R.Actualizar?.Invoke(); return true; }
         int max = Math.Max(0, _altoTotal - ClientSize.Height);
         int paso = keyData switch
         {

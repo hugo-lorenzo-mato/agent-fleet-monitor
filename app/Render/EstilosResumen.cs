@@ -73,7 +73,7 @@ internal static class SeleccionResumen
         {
             bool online = Analisis.EnLinea(q) || q.SshFallando;
             if (!online && !c.Contenido.Desconectados) continue;
-            bool agente = q.Claude != null || q.Codex != null || (c.Contenido.Antigravity && q.TieneAntigravity);
+            bool agente = Analisis.EsEquipoConAgentes(q, c.Contenido, c.Datos, c.Ahora, c.Umbrales.DatosViejosSeg);
             if (!agente)
             {
                 bool conProblema = q.SshFallando

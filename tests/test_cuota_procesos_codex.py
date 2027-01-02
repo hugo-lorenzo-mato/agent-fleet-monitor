@@ -93,7 +93,7 @@ class ProcesosCodexTest(unittest.TestCase):
         r2 = self.rollout("rollout-c2.jsonl", {"originator": "codex-tui", "source": "vscode"})
         self.proc_codex(204, ["/usr/bin/codex", "app-server", "--listen", "unix://x"], fds=[r1, r2])
         ses = self.ejecutar()
-        self.assertEqual((ses["codex"], ses["codex_activas"]), (2, 2))
+        self.assertEqual((ses["codex"], ses["codex_activas"], ses["codex_procesos"]), (2, 2, 1))
 
     def test_caso_D_exec_vivo_y_tres_subagentes_huerfanos_en_disco(self):
         r_vivo = self.rollout("rollout-d-main.jsonl", {"originator": "codex_exec", "source": "exec"})

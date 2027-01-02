@@ -24,6 +24,7 @@ internal sealed class MenuBandeja : IDisposable
         Menu.Items.Add(_inicio);
         Menu.Items.Add(new ToolStripSeparator());
         Menu.Items.Add(new ToolStripMenuItem("Salir", null, (_, _) => a?.Salir()));
+        TemaOscuro.Aplicar(Menu);
     }
 
     public void Sincronizar(bool fija, bool barra, bool tira, bool inicio)
@@ -32,6 +33,7 @@ internal sealed class MenuBandeja : IDisposable
         _barra.Checked = barra;
         _tira.Checked = tira;
         _inicio.Checked = inicio;
+        TemaOscuro.Aplicar(Menu);
     }
 
     public void Dispose() => Menu.Dispose();

@@ -133,11 +133,12 @@ def activity(machine, field, now):
     ses = data.get(field, 0) or 0
     act = data.get(field + "_activas", 0) or 0
     agents = data.get(field + "_agentes", 0) or 0
-    procs = max(data.get(field + "_procesos", 0) or 0, ses)
+    procs_raw = data.get(field + "_procesos")
+    procs = ses if procs_raw is None else (procs_raw or 0)
     current = f"{act}/{ses}"
     if agents:
         current += f"+{agents}"
-    if procs > ses:
+    if procs != ses:
         current += f" ({procs}p)"
     return f"{used} · {current}" if used != EMPTY else current
 
@@ -155,12 +156,13 @@ def agy_activity(machine):
     ses = data.get("agy", 0) or 0
     act = data.get("agy_activas", 0) or 0
     agents = data.get("agy_agentes", 0) or 0
-    procs = max(data.get("agy_procesos", 0) or 0, ses)
+    procs_raw = data.get("agy_procesos")
+    procs = ses if procs_raw is None else (procs_raw or 0)
     act_ok = agy_meta.get("actividad") is not False
     out = f"{act}/{ses}" if act_ok else f"{EMPTY}/{ses}"
     if act_ok and agents:
         out += f"+{agents}"
-    if procs > ses:
+    if procs != ses:
         out += f" ({procs}p)"
     return out
 

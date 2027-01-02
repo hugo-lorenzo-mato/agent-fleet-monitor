@@ -91,6 +91,7 @@ internal sealed class PreferenciasForm : Form
         Controls.Add(pie);
         Load += (_, _) =>
         {
+            TemaOscuro.AplicarBarraTitulo(this);
             division.SplitterDistance = (int)(430 * DeviceDpi / 96.0);
             Sincronizar();
             Previsualizar();

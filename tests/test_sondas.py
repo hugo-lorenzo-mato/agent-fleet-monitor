@@ -499,9 +499,61 @@ class Recolector(unittest.TestCase):
         self.poner("asus", dict(RECURSOS, ubuntu=False), ubuntu())
         (self.falso / "asus.wsl").write_bytes("Ubuntu\r\n".encode("utf-16-le"))
         eqs, _ = self.ejecutar([{"nombre": "Asus", "tailscale": "", "ssh": "asus"}])
+        self.assertIs(eqs["Asus"]["ubuntu_activo"], False, "ubuntu_activo=false no debe perderse como null")
         self.assertFalse(eqs["Asus"]["lectura_actual"])
         self.assertNotIn("wsl.exe -l", self.ssh_log())
         self.assertNotIn("wsl.exe -d", self.ssh_log())
+
+    def test_linux_propaga_sistema_y_lee_cuota_aunque_fallen_recursos(self):
+        self.poner("torre", ubu=ubuntu("torre@example.com"))
+        eqs, _ = self.ejecutar([{"nombre": "Torre", "ssh": "torre", "sistema": "linux"}])
+        q = eqs["Torre"]
+        self.assertEqual(q["sistema"], "linux")
+        self.assertEqual(q["sonda"], "fallo")
+        self.assertTrue(q["lectura_actual"])
+        self.assertEqual(q["claude"]["email"], "torre@example.com")
+
+    def test_cache_no_colisiona_entre_nombres_con_mismo_slug(self):
+        self.poner("a", RECURSOS, ubuntu(correo_claude="uno@example.com"))
+        self.poner("b", RECURSOS, ubuntu(correo_claude="dos@example.com"))
+        equipos = [
+            {"nombre": "HP/1", "tailscale": "a", "ssh": "a"},
+            {"nombre": "HP_1", "tailscale": "b", "ssh": "b"},
+        ]
+        self.ejecutar(equipos)
+        self.con_tailscale({"Self": {"HostName": "p"}, "Peer": {
+            "1": {"HostName": "a", "Online": False},
+            "2": {"HostName": "b", "Online": False},
+        }})
+        eqs, _ = self.ejecutar(equipos)
+        self.assertEqual(eqs["HP/1"]["claude"]["email"], "uno@example.com")
+        self.assertEqual(eqs["HP_1"]["claude"]["email"], "dos@example.com")
+
+    def test_correos_vacios_no_se_fusionan_entre_equipos(self):
+        u1 = ubuntu(codex={"at": AHORA - 120, "pct": 20, "reset": AHORA + 86400, "ventana_min": 10080, "cinco": None})
+        u2 = ubuntu(codex={"at": AHORA - 30, "pct": 99, "reset": AHORA + 86400, "ventana_min": 10080, "cinco": None})
+        u1["codex"]["email"] = "   "
+        u2["codex"]["email"] = ""
+        self.poner("uno", RECURSOS, u1)
+        self.poner("dos", RECURSOS, u2)
+        eqs, _ = self.ejecutar([{"nombre": "Uno", "ssh": "uno"}, {"nombre": "Dos", "ssh": "dos"}])
+        self.assertEqual(eqs["Uno"]["codex"]["semanal"]["pct"], 20)
+        self.assertEqual(eqs["Dos"]["codex"]["semanal"]["pct"], 99)
+
+    def test_codex_ventana_24h_no_sobrescribe_semanal(self):
+        # En cuota.sh: una ventana posterior de 1440 min no debe pisar la semanal de 10080 min.
+        home = Path(tempfile.mkdtemp(prefix="cuota-24h-"))
+        self.addCleanup(shutil.rmtree, home, True)
+        carpeta = home / ".codex" / "sessions" / "2026" / "12" / "07"
+        carpeta.mkdir(parents=True)
+        (carpeta / "rollout-a.jsonl").write_text("\n".join([
+            CuotaSh.evento("2026-12-07T12:00:00Z", (11, 10080)),
+            CuotaSh.evento("2026-12-07T12:05:00Z", (83, 1440)),
+        ]) + "\n")
+        env = {"HOME": str(home), "PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8"}
+        datos = json.loads(subprocess.run(["bash", str(RAIZ / "cuota.sh")], env=env, capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(datos["codex"]["cuota"]["pct"], 11)
+        self.assertEqual(datos["codex"]["cuota"]["ventana_min"], 10080)
 
     def test_antigravity_y_procesos_pasan_en_la_salida(self):
         ubu = ubuntu()

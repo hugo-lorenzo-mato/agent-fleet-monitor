@@ -100,7 +100,7 @@ if [ -d ~/.codex/sessions ]; then
                 | . + {at: (.ts | iso)} | select(.at != null)
                 | . + {ord: (.at + (if (.ts | type) == "string" then (.ts | fraccion) else 0 end))}) as $ev
           | [ $ev[] | . as $e | ([$e.rl.primary, $e.rl.secondary][] | select(type == "object")) | {at: $e.at, ord: $e.ord, w: .} ] as $ws
-          | ($ws | map(select((.w.window_minutes // 0) == 10080 or (.w.window_minutes // 0) > 300)) | max_by(.ord)) as $sem
+          | ($ws | map(select((.w.window_minutes // 0) == 10080)) | max_by(.ord)) as $sem
           | ($ws | map(select((.w.window_minutes // 0) == 300)) | max_by(.ord)) as $c5_raw
           | ($ev | max_by(.ord)) as $ult
           | (if $c5_raw != null and $ult != null and $c5_raw.ord < $ult.ord
@@ -245,9 +245,8 @@ for comm_f in "$PROC_DIR"/[0-9]*/comm; do
       ;;
   esac
 done
-[ "$c_proc" -lt "$s_claude" ] && c_proc=$s_claude
-[ "$x_proc" -lt "$s_codex" ] && x_proc=$s_codex
-[ "$a_proc" -lt "$s_agy" ] && a_proc=$s_agy
+# Conservamos los recuentos reales de procesos sin inflarlos artificialmente
+# cuando varias sesiones comparten un unico proceso (p. ej. codex app-server).
 
 # Antigravity (agy): actividad, subagentes y olvidadas cruzando los descriptores
 # abiertos de cada proceso agy (presence/<id>.lock o conversations/<id>.db*) con
@@ -416,7 +415,6 @@ if [ "${#cx_todos[@]}" -gt 0 ]; then
     done
   done
   [ "$x_act" -gt "$s_codex" ] && s_codex=$x_act
-  [ "$x_proc" -lt "$s_codex" ] && x_proc=$s_codex
 fi
 
 # Codex olvidadas. La interfaz interactiva no deja abierto su rollout, asi que cada proceso

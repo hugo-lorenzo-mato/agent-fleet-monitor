@@ -56,8 +56,18 @@ public static class Texto
         return n.Length > 0 ? n : null;
     }
 
-    /// "506 GB", "1,2 TB".
-    public static string Tamano(double gb) => gb >= 1000 ? $"{Num(gb / 1000, "0.#")} TB" : $"{Num(gb)} GB";
+    /// "506 GB", "1,2 TB" (convencion binaria 1024, coherente con Windows y Linux).
+    public static string Tamano(double gb) => gb >= 1024 ? $"{Num(gb / 1024, "0.#")} TB" : $"{Num(gb)} GB";
+
+    /// Tamaño compacto desde bytes (para inspector de procesos): "—", "512 KB", "42,3 MB", "1,8 GB".
+    public static string Bytes(long? bytes)
+    {
+        if (bytes is not long b || b < 0) return "—";
+        if (b < 1024) return $"{b} B";
+        if (b < 1024L * 1024) return $"{Num(b / 1024.0, "0")} KB";
+        if (b < 1024L * 1024 * 1024) return $"{Num(b / (1024.0 * 1024.0), b < 10 * 1024 * 1024 ? "0.#" : "0")} MB";
+        return $"{Num(b / (1024.0 * 1024.0 * 1024.0), "0.#")} GB";
+    }
 
     /// "506 de 934 GB libres", "506 GB de 1,9 TB libres" o, con «/», "506/934 GB libres"; sin total, "506 GB libres".
     public static string EspacioLibre(double libre, double? total, string entre = " de ")

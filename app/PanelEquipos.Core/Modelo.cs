@@ -33,6 +33,8 @@ public sealed class Equipo
     [JsonPropertyName("nombre")] public string Nombre { get; set; } = "";
     [JsonPropertyName("acceso")] public string Acceso { get; set; } = "";
     [JsonPropertyName("ssh_alias")] public string? SshAlias { get; set; }
+    /// "windows" (por defecto) o "linux" (Linux nativo sin WSL ni PowerShell).
+    [JsonPropertyName("sistema")] public string? Sistema { get; set; }
     [JsonPropertyName("distro")] public string? Distro { get; set; }
     /// "ok", "fallo" (se intento y no respondio) u "omitida" (desconectado o sin acceso).
     [JsonPropertyName("sonda")] public string? Sonda { get; set; }
@@ -52,8 +54,15 @@ public sealed class Equipo
     /// <summary>Fichero de pendientes de la mision leido en su Ubuntu (opcional).</summary>
     [JsonPropertyName("pendientes"), JsonConverter(typeof(ObjetoTolerante<FuentePendientes>))] public FuentePendientes? Pendientes { get; set; }
 
+    [JsonIgnore] public bool EsLinux => string.Equals(Sistema, "linux", StringComparison.OrdinalIgnoreCase);
     [JsonIgnore] public bool TieneAntigravity => Antigravity?.Instalado == true || (Sesiones?.Agy ?? 0) > 0 || (Sesiones?.AgyProcesos ?? 0) > 0;
-    [JsonIgnore] public bool TieneAgentes => Claude != null || Codex != null || TieneAntigravity;
+    [JsonIgnore] public bool TieneAgentes =>
+        Claude != null || Codex != null || TieneAntigravity
+        || (Sesiones?.Claude ?? 0) > 0 || (Sesiones?.ClaudeProcesos ?? 0) > 0
+        || (Sesiones?.Codex ?? 0) > 0 || (Sesiones?.CodexProcesos ?? 0) > 0;
+    /// True cuando llegaron recursos pero faltan metricas basicas (CPU, RAM o disco).
+    [JsonIgnore] public bool DatosParciales =>
+        Recursos is { } r && (r.Cpu is null || r.RamPct is null || r.DiscoPct is null);
     /// Midiendo segun la lectura de AHORA (una lectura en cache no cuenta).
     [JsonIgnore] public bool MidiendoAhora => Midiendo == true && LecturaActual == true;
     [JsonIgnore] public int SesionesTmux => Tmux?.Ubuntu ?? 0;
@@ -92,15 +101,21 @@ public sealed class Recursos
     [JsonPropertyName("disco_activo")] public double? DiscoActivo { get; set; }
     [JsonPropertyName("disco_lee")] public long? DiscoLee { get; set; }
     [JsonPropertyName("disco_esc")] public long? DiscoEsc { get; set; }
+    /// "sistema" (disco fisico que contiene C: o /) o "global" (_Total).
+    [JsonPropertyName("disco_es_ambito")] public string? DiscoEsAmbito { get; set; }
     [JsonPropertyName("disco_info"), JsonConverter(typeof(ObjetoTolerante<DiscoInfo>))] public DiscoInfo? DiscoInfo { get; set; }
     [JsonPropertyName("red_rx")] public long? RedRx { get; set; }
     [JsonPropertyName("red_tx")] public long? RedTx { get; set; }
     /// <summary>Velocidad del enlace de red en bits/s (con Wi-Fi, la negociada en ese momento).</summary>
     [JsonPropertyName("red_bw")] public long? RedBw { get; set; }
+    /// "unica" (una sola interfaz activa) o "varias" (trafico agregado de varias NIC).
+    [JsonPropertyName("red_ambito")] public string? RedAmbito { get; set; }
     [JsonPropertyName("gpu")] public Gpu? Gpu { get; set; }
     /// <summary>Temperaturas de procesador y disco (solo de fuentes comprobadas; null si no hay).</summary>
     [JsonPropertyName("temp"), JsonConverter(typeof(ObjetoTolerante<Temperaturas>))] public Temperaturas? Temp { get; set; }
     [JsonPropertyName("salida")] public string? Salida { get; set; }
+    /// true si la sonda pudo consultar Tailscale (null = desconocido / sonda antigua).
+    [JsonPropertyName("salida_conocida")] public bool? SalidaConocida { get; set; }
     [JsonPropertyName("distro")] public string? Distro { get; set; }
     [JsonPropertyName("ubuntu")] public bool? Ubuntu { get; set; }
     /// <summary>Distro de WSL que la sonda encontró en marcha (puede diferir de <see cref="Distro"/>).</summary>
@@ -122,15 +137,15 @@ public sealed class Sesiones
     [JsonPropertyName("agy")] public int Agy { get; set; }
     [JsonPropertyName("claude_activas")] public int ClaudeActivas { get; set; }
     [JsonPropertyName("claude_agentes")] public int ClaudeAgentes { get; set; }
-    [JsonPropertyName("claude_procesos")] public int ClaudeProcesos { get; set; }
+    [JsonPropertyName("claude_procesos")] public int? ClaudeProcesos { get; set; }
     [JsonPropertyName("claude_workers")] public int ClaudeWorkers { get; set; }
     [JsonPropertyName("codex_activas")] public int CodexActivas { get; set; }
     [JsonPropertyName("codex_agentes")] public int CodexAgentes { get; set; }
-    [JsonPropertyName("codex_procesos")] public int CodexProcesos { get; set; }
+    [JsonPropertyName("codex_procesos")] public int? CodexProcesos { get; set; }
     [JsonPropertyName("codex_workers")] public int CodexWorkers { get; set; }
     [JsonPropertyName("agy_activas")] public int AgyActivas { get; set; }
     [JsonPropertyName("agy_agentes")] public int AgyAgentes { get; set; }
-    [JsonPropertyName("agy_procesos")] public int AgyProcesos { get; set; }
+    [JsonPropertyName("agy_procesos")] public int? AgyProcesos { get; set; }
     [JsonPropertyName("agy_workers")] public int AgyWorkers { get; set; }
     /// <summary>Sesiones en espera sin actividad desde hace mas de 24 h y antiguedad de la mas vieja (s).</summary>
     [JsonPropertyName("claude_olvidadas")] public int ClaudeOlvidadas { get; set; }
@@ -140,10 +155,12 @@ public sealed class Sesiones
     [JsonPropertyName("agy_olvidadas")] public int AgyOlvidadas { get; set; }
     [JsonPropertyName("agy_olvidada_s")] public long AgyOlvidadaS { get; set; }
 
-    /// Total de procesos de cada agente (compatible con JSON antiguos sin *_procesos).
-    [JsonIgnore] public int ClaudeProcesosEfectivos => Math.Max(ClaudeProcesos, Claude);
-    [JsonIgnore] public int CodexProcesosEfectivos => Math.Max(CodexProcesos, Codex);
-    [JsonIgnore] public int AgyProcesosEfectivos => Math.Max(AgyProcesos, Agy);
+    /// Total de procesos de cada agente: respeta el valor real incluso si es menor que
+    /// el numero de sesiones (p. ej. un unico codex app-server con varias sesiones), y
+    /// solo recurre a las sesiones cuando el campo falta en JSON antiguos.
+    [JsonIgnore] public int ClaudeProcesosEfectivos => ClaudeProcesos ?? Claude;
+    [JsonIgnore] public int CodexProcesosEfectivos => CodexProcesos ?? Codex;
+    [JsonIgnore] public int AgyProcesosEfectivos => AgyProcesos ?? Agy;
 }
 
 public sealed class CuentaAntigravity
@@ -245,9 +262,11 @@ public sealed class DiscoInfo
 public sealed class Temperaturas
 {
     [JsonPropertyName("cpu")] public double? Cpu { get; set; }
-    /// "hp" (BIOS de HP), "asus" (ATKACPI) o "zona" (zona ACPI marcada en equipos.json).
+    /// "hp" (BIOS de HP), "asus" (ATKACPI), "k10temp Tdie", "coretemp" o "zona".
     [JsonPropertyName("cpu_fuente")] public string? CpuFuente { get; set; }
     [JsonPropertyName("disco")] public double? Disco { get; set; }
+    /// "global" cuando no se pudo asociar al disco fisico del sistema.
+    [JsonPropertyName("disco_ambito")] public string? DiscoAmbito { get; set; }
 }
 
 /// Epochs: algunos origenes dan milisegundos; se normalizan a segundos.

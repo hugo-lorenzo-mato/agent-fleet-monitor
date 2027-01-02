@@ -141,13 +141,13 @@ public class ModeloPruebas
 
     [Theory]
     [InlineData(506, 933.8, "506 de 934 GB libres")]
-    [InlineData(506, 1873.7, "506 GB de 1,9 TB libres")]
-    [InlineData(6996.2, 7391.0, "7 de 7,4 TB libres")]
+    [InlineData(506, 1873.7, "506 GB de 1,8 TB libres")]
+    [InlineData(6996.2, 7391.0, "6,8 de 7,2 TB libres")]
     [InlineData(506, null, "506 GB libres")]
     public void EspacioLibre_ConTotal(double libre, double? total, string texto) => Assert.Equal(texto, Texto.EspacioLibre(libre, total));
 
     [Fact]
-    public void EspacioLibre_Corto() => Assert.Equal("1,2/1,9 TB libres", Texto.EspacioLibre(1206.5, 1873.7, "/"));
+    public void EspacioLibre_Corto() => Assert.Equal("1,2/1,8 TB libres", Texto.EspacioLibre(1206.5, 1873.7, "/"));
 
     [Fact]
     public void Deserializacion_EquiposNulos()
