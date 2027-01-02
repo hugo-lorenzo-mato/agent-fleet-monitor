@@ -26,9 +26,11 @@ internal sealed class Bandeja : ApplicationContext
     /// Cuota semanal por cuenta (persistida, para la prevision) y CPU/RAM de 2 h (en memoria).
     readonly HistorialCuotas _histCuotas = HistorialCuotas.Cargar(HistorialCuotas.RutaPorDefecto);
     readonly HistorialRecursos _histRecursos = new();
+    readonly Dictionary<ClaveInstantanea, InstantaneaProcesos> _cacheProcesos = new();
     bool _histSucio;
     long _histGuardado;
     ContextMenuStrip? _menuContextual;
+    InspectorProcesosForm? _inspector;
     /// Equipos con una accion en curso (no se lanza otra encima) y relectura pendiente.
     readonly HashSet<string> _acciones = new(StringComparer.OrdinalIgnoreCase);
     bool _releer;
@@ -79,6 +81,8 @@ internal sealed class Bandeja : ApplicationContext
         _ficha.MenuContextual += (tipo, id, p) => Proteger(() => AbrirMenuContextual(tipo, id, p));
         _ficha.R.HistCuotas = _histCuotas;
         _ficha.R.HistRecursos = _histRecursos;
+        _ficha.R.AbrirProcesos = (nombre, orden) => Proteger(() => AbrirInspector(nombre, orden));
+        _ficha.R.ObtenerProcesosRecientes = ObtenerProcesosRecientes;
         foreach (var r in Resumenes)
         {
             r.ContextMenuStrip = _menu.Menu;
@@ -474,7 +478,43 @@ internal sealed class Bandeja : ApplicationContext
     ContextMenuStrip MenuEquipo(Equipo q) => MenusFicha.Equipo(q,
         cerrar: (nombre, n, acceso) => CerrarColgados(nombre, n, acceso),
         copiar: texto => Proteger(() => { _ficha.R.CopiarTexto(texto); _ficha.Invalidate(); }),
+        procesos: (nombre, orden) => Proteger(() => AbrirInspector(nombre, orden)),
         ocupado: _acciones.Contains(q.Nombre));
+
+    void AbrirInspector(string nombreEquipo, OrdenProcesos? orden)
+    {
+        var q = _datos?.Equipos.FirstOrDefault(x => string.Equals(x.Nombre, nombreEquipo, StringComparison.OrdinalIgnoreCase));
+        if (q is null || q.Acceso is not ("local" or "ssh")) return;
+        if (!_ficha.Fija && _ficha.Visible) Ocultar();
+        if (_inspector is { IsDisposed: false })
+        {
+            _inspector.MostrarEquipo(q, orden);
+            return;
+        }
+        _inspector = new InspectorProcesosForm(_ajustes.Distro, q, orden ?? OrdenProcesos.Cpu, inst =>
+        {
+            _cacheProcesos[inst.Clave] = inst;
+            if (_ficha.Visible) _ficha.Invalidate();
+        });
+        _inspector.FormClosed += (_, _) => _inspector = null;
+        _inspector.Show();
+        _inspector.Activate();
+    }
+
+    InstantaneaProcesos? ObtenerProcesosRecientes(string nombreEquipo)
+    {
+        long ahora = RelojSistema.Instancia.Ahora;
+        var q = _datos?.Equipos.FirstOrDefault(x => string.Equals(x.Nombre, nombreEquipo, StringComparison.OrdinalIgnoreCase));
+        string preferido = q?.EsLinux == true ? "linux" : "windows";
+        return _cacheProcesos.Values
+            .Where(i => i.Ok
+                        && string.Equals(i.Equipo, nombreEquipo, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(i.Origen, preferido, StringComparison.OrdinalIgnoreCase)
+                        && i.Capturado <= ahora + 30
+                        && ahora - i.Capturado <= AnalisisProcesos.MaxEdadTooltipSeg)
+            .OrderByDescending(i => i.Capturado)
+            .FirstOrDefault();
+    }
 
     ContextMenuStrip MenuAviso(Aviso a) => MenusFicha.Aviso(a, RelojSistema.Instancia.Ahora,
         quitar: clave => Proteger(() => { Silencios.Quitar(_ajustes.Silenciados, clave); Guardar(); Reevaluar(); }),
@@ -559,6 +599,7 @@ internal sealed class Bandeja : ApplicationContext
         SystemEvents.DisplaySettingsChanged -= AlCambiarPantallas;
         foreach (var t in new[] { _refresco, _raton, _pulso }) { t.Stop(); t.Dispose(); }
         _preferencias?.Close();
+        _inspector?.Close();
         GuardarHistorial(forzar: true);
         _menuContextual?.Dispose();
         _icono.Visible = false;

@@ -9,7 +9,8 @@ $ProgressPreference = 'SilentlyContinue'
 $ErrorActionPreference = 'SilentlyContinue'
 if (-not $Distro) { $Distro = 'Ubuntu' }
 
-function Redondo($v, [int]$dec = 1) { if ($null -eq $v) { $null } else { [math]::Round([double]$v, $dec) } }
+function Redondo($v, [int]$dec = 3) { if ($null -eq $v) { $null } else { [math]::Round([double]$v, $dec) } }
+function Num($s) { if ($s -match '^-?[\d.]+$') { [double]$s } else { $null } }
 
 $o = Get-CimInstance Win32_OperatingSystem
 # Contador de rendimiento _Total: rapido y fiable en todos los equipos (Win32_Processor.LoadPercentage
@@ -26,9 +27,23 @@ $proc = @(Get-CimInstance Win32_Processor -Property Name, NumberOfCores, NumberO
 $cpuHilos = ($proc | Measure-Object NumberOfLogicalProcessors -Sum).Sum
 $cpuNucleos = ($proc | Measure-Object NumberOfCores -Sum).Sum
 $d = Get-CimInstance Win32_LogicalDisk | Where-Object DeviceID -eq 'C:'
+$nsSt = 'root/Microsoft/Windows/Storage'
+$pa = Get-CimInstance -Namespace $nsSt MSFT_Partition -Filter "DriveLetter='C'" -OperationTimeoutSec 5 | Select-Object -First 1
 
-# Actividad de disco y red (clases CIM: no dependen del idioma de Windows)
-$dk = Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'"
+# Actividad de disco y red (clases CIM: no dependen del idioma de Windows).
+# E/S asociada al disco fisico que contiene C: cuando hay coincidencia unica; si no, _Total (global).
+$dkLista = @()
+$esAmbito = $null
+if ($pa -and $null -ne $pa.DiskNumber) {
+  $nDisco = [int]$pa.DiskNumber
+  $dkLista = @(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name LIKE '$nDisco %'")
+  if ($dkLista.Count -eq 1) { $esAmbito = 'sistema' }
+}
+if ($dkLista.Count -ne 1) {
+  $dkLista = @(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'")
+  if ($dkLista.Count -eq 1) { $esAmbito = 'global' }
+}
+$dk = if ($dkLista.Count -eq 1) { $dkLista[0] } else { $null }
 # La primera muestra de un proceso nuevo puede venir a cero (PercentIdleTime 0
 # sin lecturas ni escrituras): seria un falso «E/S 100 %», se descarta.
 $esActivo = $null; $discoLee = $null; $discoEsc = $null
@@ -38,42 +53,53 @@ if ($dk -and -not ($dk.PercentIdleTime -eq 0 -and $dk.DiskReadBytesPersec -eq 0 
   $discoEsc = [long]$dk.DiskWriteBytesPersec
 }
 $nics = @(Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface |
-  Where-Object { $_.Name -notmatch 'Tailscale|WireGuard|vEthernet|Loopback|isatap|Teredo' })
-$rx = $null; $tx = $null; $bw = $null
+  Where-Object { $_.Name -notmatch 'Tailscale|WireGuard|vEthernet|Loopback|isatap|Teredo|VMware|VirtualBox|Bluetooth|Hyper-V|TAP-Windows|Npcap' })
+$rx = $null; $tx = $null; $bw = $null; $redAmbito = $null
 if ($nics.Count -gt 0) {
   $rx = [long]($nics | Measure-Object BytesReceivedPersec -Sum).Sum
   $tx = [long]($nics | Measure-Object BytesSentPersec -Sum).Sum
-  $max = ($nics | Where-Object { $_.BytesReceivedPersec + $_.BytesSentPersec -gt 0 } | Measure-Object CurrentBandwidth -Maximum).Maximum
-  # Sin trafico en ese instante, la tarjeta mas rapida de las que tienen enlace.
-  if (-not $max) { $max = ($nics | Measure-Object CurrentBandwidth -Maximum).Maximum }
-  if ($max -gt 0) { $bw = [long]$max }
+  $activas = @($nics | Where-Object { $_.BytesReceivedPersec + $_.BytesSentPersec -gt 0 })
+  $redAmbito = if ($activas.Count -gt 1) { 'varias' } elseif ($activas.Count -eq 1 -or $nics.Count -eq 1) { 'unica' } else { 'varias' }
+  $max = if ($activas.Count -gt 0) { ($activas | Measure-Object CurrentBandwidth -Maximum).Maximum }
+         else { ($nics | Measure-Object CurrentBandwidth -Maximum).Maximum }
+  if ($max -gt 0 -and $redAmbito -eq 'unica') { $bw = [long]$max }
+  elseif ($max -gt 0 -and $activas.Count -eq 0) { $bw = [long]$max }
 }
 
 # GPU: nvidia-smi si hay NVIDIA (rapido, con VRAM y temperatura): dedicada.
-# Si no, suma de motores 3D del contador generico: puede ser integrada.
-# Vatios: el tope de la tarjeta (power.max_limit); enforced.power.limit cambia solo en portatiles.
-# Margen de temperatura: grados hasta el maximo de trabajo. Los controladores nuevos dan el margen
-# (T.Limit) y los antiguos el maximo.
-function Vatios($s) { if ($s -match '^[\d.]+$') { [math]::Round([double]$s) } else { $null } }
+# Cada campo se parsea por separado para no perder toda la GPU ante un [N/A].
+# Margen de temperatura consultado con -i <uuid> para no mezclar tarjetas en multi-GPU.
+function Vatios($s) { $v = Num $s; if ($null -ne $v) { [math]::Round($v) } else { $null } }
 $gpu = $null
 $nv = (Get-Command nvidia-smi -ErrorAction SilentlyContinue).Source
 if ($nv) {
-  $l = (& $nv --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.max_limit --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
+  $l = (& $nv --query-gpu=uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.max_limit --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
   if ($l) {
     $p = $l -split ',\s*'
-    $vt = [math]::Round([double]$p[3] / 1024, 1)
+    $gid = $p[0]; $gnom = $p[1]
+    $gpct = Num $p[2]; $vu = Num $p[3]; $vt = Num $p[4]; $gt = Num $p[5]
     $margen = $null
-    $q = & $nv -q -d TEMPERATURE 2>$null | Out-String
-    if ($q -match 'GPU T\.Limit Temp\s*:\s*(-?\d+)') { $margen = [int]$Matches[1] }
-    elseif ($q -match 'GPU Max Operating Temp\s*:\s*(\d+)') { $margen = [int]$Matches[1] - [int]$p[4] }
-    $gpu = [pscustomobject]@{ nombre = $p[0]; pct = [int]$p[1]; vram_usada = [math]::Round([double]$p[2] / 1024, 1); vram_tot = $vt; temp = [int]$p[4]; temp_margen = $margen; vatios = Vatios $p[5]; vatios_max = Vatios $p[6]; dedicada = $true }
+    if ($null -ne $gt) {
+      $q = & $nv -i $gid -q -d TEMPERATURE 2>$null | Out-String
+      if ($q -match 'GPU T\.Limit Temp\s*:\s*(-?\d+)') { $margen = [int]$Matches[1] }
+      elseif ($q -match 'GPU Max Operating Temp\s*:\s*(\d+)') { $margen = [int]$Matches[1] - [int][math]::Round($gt) }
+    }
+    $gpu = [pscustomobject]@{ nombre = $gnom; pct = if ($null -ne $gpct) { [int][math]::Round($gpct) } else { $null }; vram_usada = if ($null -ne $vu) { Redondo ($vu / 1024) } else { $null }; vram_tot = if ($null -ne $vt) { Redondo ($vt / 1024) } else { $null }; temp = if ($null -ne $gt) { [int][math]::Round($gt) } else { $null }; temp_margen = $margen; vatios = Vatios $p[6]; vatios_max = Vatios $p[7]; dedicada = $true }
   }
 }
 if (-not $gpu) {
-  $eng = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter "Name LIKE '%engtype_3D'"
-  if ($eng) {
+  $eng = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Property Name, UtilizationPercentage)
+  if ($eng.Count -gt 0) {
     $vc = Get-CimInstance Win32_VideoController | Select-Object -First 1
-    $gpu = [pscustomobject]@{ nombre = $vc.Name; pct = [int][math]::Min(100, ($eng | Measure-Object UtilizationPercentage -Sum).Sum); vram_usada = $null; vram_tot = $null; temp = $null; dedicada = $false }
+    $porMotor = @{}
+    foreach ($e in $eng) {
+      if ($e.Name -match 'engtype_([^_]+)') {
+        $k = $Matches[1]
+        $porMotor[$k] = [double]($porMotor[$k] + $e.UtilizationPercentage)
+      }
+    }
+    $maxUso = if ($porMotor.Count -gt 0) { ($porMotor.Values | Measure-Object -Maximum).Maximum } else { 0 }
+    $gpu = [pscustomobject]@{ nombre = $vc.Name; pct = [int][math]::Min(100, [math]::Round($maxUso)); vram_usada = $null; vram_tot = $null; temp = $null; dedicada = $false }
   }
 }
 
@@ -139,8 +165,6 @@ function Get-Pnp($id, [string[]]$claves) {
   @((Invoke-CimMethod -InputObject $e -MethodName GetDeviceProperties -Arguments @{ devicePropertyKeys = $claves } -OperationTimeoutSec 5).deviceProperties)
 }
 $discoT = $null; $discoInfo = $null
-$nsSt = 'root/Microsoft/Windows/Storage'
-$pa = Get-CimInstance -Namespace $nsSt MSFT_Partition -Filter "DriveLetter='C'" -OperationTimeoutSec 5 | Select-Object -First 1
 if ($pa -and $null -ne $pa.DiskNumber) {
   $discoSt = @(Get-CimInstance -Namespace $nsSt MSFT_Disk -Filter "Number=$([int]$pa.DiskNumber)" -OperationTimeoutSec 5)
   if ($discoSt.Count -eq 1) {
@@ -161,15 +185,18 @@ if ($pa -and $null -ne $pa.DiskNumber) {
 }
 $temp = [pscustomobject]@{ cpu = $cpuT; cpu_fuente = $cpuF; disco = $discoT }
 
-$exit = $null
+$exit = $null; $salidaConocida = $false
 $ts = (Get-Command tailscale -ErrorAction SilentlyContinue).Source
 if (-not $ts) { $ts = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe' }
 if (Test-Path $ts) {
   $st = & $ts status --json 2>$null | Out-String | ConvertFrom-Json
-  if ($st.ExitNodeStatus) {
-    $id = $st.ExitNodeStatus.ID
-    $peer = $st.Peer.PSObject.Properties.Value | Where-Object { $_.ID -eq $id } | Select-Object -First 1
-    $exit = if ($peer) { $peer.HostName } else { ($st.ExitNodeStatus.TailscaleIPs | Select-Object -First 1) }
+  if ($st) {
+    $salidaConocida = $true
+    if ($st.ExitNodeStatus) {
+      $id = $st.ExitNodeStatus.ID
+      $peer = $st.Peer.PSObject.Properties.Value | Where-Object { $_.ID -eq $id } | Select-Object -First 1
+      $exit = if ($peer) { $peer.HostName } else { ($st.ExitNodeStatus.TailscaleIPs | Select-Object -First 1) }
+    }
   }
 }
 
@@ -206,13 +233,16 @@ try {
   disco_activo = $esActivo
   disco_lee  = $discoLee
   disco_esc  = $discoEsc
+  disco_es_ambito = $esAmbito
   disco_info = $discoInfo
   red_rx     = $rx
   red_tx     = $tx
   red_bw     = $bw
+  red_ambito = $redAmbito
   gpu        = $gpu
   temp       = $temp
   salida     = $exit
+  salida_conocida = $salidaConocida
   distro     = $Distro
   distro_activa = $activa
   ubuntu     = $wsl

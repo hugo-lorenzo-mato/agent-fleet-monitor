@@ -122,9 +122,31 @@ public static class Analisis
         q.Tailscale?.Online == true || q.Tailscale?.Propio == true || q.Acceso == "local"
         || q.Recursos != null || q.LecturaActual == true;
 
-    /// Equipo con cuentas de Claude o Codex configuradas (un fallo SSH de un servidor
-    /// sin agentes no lo mete en la pestaña «Con agentes»).
-    public static bool EsEquipoConAgentes(Equipo q) => q.TieneAgentes;
+    /// Equipo con cuentas, sesiones o procesos de los servicios habilitados (fuente
+    /// unica de verdad compartida por la barra, la tira y la pestaña «Con agentes»).
+    public static bool EsEquipoConAgentes(Equipo q, Contenido? cn = null, Estado? e = null, long? ahora = null, long maxEdad = 240)
+    {
+        bool verCl = cn?.Claude ?? true;
+        bool verCx = cn?.Codex ?? true;
+        bool verAg = cn?.Antigravity ?? true;
+        var ses = ahora is long ah ? SesionesVivas(q, e, ah, maxEdad) : q.Sesiones;
+        if (verCl && (q.Claude != null || (ses?.Claude ?? 0) > 0 || (ses?.ClaudeProcesos ?? 0) > 0)) return true;
+        if (verCx && (q.Codex != null || (ses?.Codex ?? 0) > 0 || (ses?.CodexProcesos ?? 0) > 0)) return true;
+        if (verAg && (q.Antigravity?.Instalado == true || (ses?.Agy ?? 0) > 0 || (ses?.AgyProcesos ?? 0) > 0)) return true;
+        return false;
+    }
+
+    /// Fraccion (0..1) transcurrida de una ventana semanal (7 d = 604800 s) validada,
+    /// para pintar el marcador de ritmo semanal. Null si falta reinicio o no es 7 d.
+    public static double? ProgresoSemanal(Ventana? v, long ahora)
+    {
+        if (v is null || ReinicioCumplido(v, ahora) || v.Reset is not long reset) return null;
+        if (v.VentanaMin is int min && min != 10080) return null;
+        const double semana = 7 * 86400.0;
+        long falta = reset - ahora;
+        if (falta <= 0 || falta > semana) return null;
+        return Math.Clamp(1.0 - falta / semana, 0.0, 1.0);
+    }
 
     /// «Midiendo» solo con una lectura actual y un estado reciente (como las sesiones).
     public static bool Midiendo(Equipo q, Estado? e, long ahora, long maxEdad = 240) =>

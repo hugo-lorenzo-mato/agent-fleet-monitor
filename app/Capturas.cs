@@ -112,6 +112,7 @@ internal static class Capturas
                     DiscoTot = r.DiscoTot, DiscoLibre = r.DiscoLibre is double dl0 ? dl0 + i * 0.05 : null,
                     DiscoActivo = i == 0 ? r.DiscoActivo : Math.Clamp((r.DiscoActivo ?? 2) + ola * 15 * rnd.NextDouble(), 0, 100),
                     RedRx = i == 0 ? r.RedRx : (long)((r.RedRx ?? 10_000) * (0.3 + ola * 1.5 * rnd.NextDouble())),
+                    RedTx = i == 0 ? r.RedTx : (long)((r.RedTx ?? 8_000) * (0.2 + (1 - ola) * 1.2 * rnd.NextDouble())),
                 } });
             }
             h.Registrar(paso);

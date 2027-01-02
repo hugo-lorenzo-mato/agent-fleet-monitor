@@ -82,18 +82,24 @@ public sealed class ResultadoAvisos
 
 /// Rachas de lecturas por encima del umbral (histeresis). Cada lectura del
 /// recolector (Estado.Generado) cuenta UNA vez aunque se evalue muchas veces.
+/// Un salto temporal grande (lecturas perdidas) o una observacion ausente corta
+/// la racha para no unir dos picos separados en el tiempo.
 public sealed class HistorialAvisos
 {
     readonly Dictionary<string, (long generado, int racha)> _rachas = new();
 
-    public int Observar(string clave, long generado, bool supera)
+    public int Observar(string clave, long generado, bool supera, long maxSalto = 300)
     {
         bool habia = _rachas.TryGetValue(clave, out var ant);
         if (habia && ant.generado == generado) return ant.racha;
-        int racha = supera ? (habia ? ant.racha : 0) + 1 : 0;
+        bool continua = habia && generado > ant.generado && (maxSalto <= 0 || generado - ant.generado <= maxSalto);
+        int racha = supera ? (continua ? ant.racha : 0) + 1 : 0;
         _rachas[clave] = (generado, racha);
         return racha;
     }
+
+    /// Corta cualquier racha asociada a la clave en esta lectura (equipo o sensor ausente).
+    public void Cortar(string clave, long generado) => Observar(clave, generado, false, 0);
 
     public int Cuantas => _rachas.Count;
 }
@@ -143,8 +149,10 @@ public static class Avisos
         u ??= new Umbrales();
 
         // Sin historial (vista previa, capturas) se asume que la condicion persiste.
+        long maxSalto = Math.Max(180, u.DatosViejosSeg + 60L);
         int Racha(string clave, bool supera) =>
-            historial is null ? (supera ? int.MaxValue : 0) : historial.Observar(clave, e.Generado, supera);
+            historial is null ? (supera ? int.MaxValue : 0) : historial.Observar(clave, e.Generado, supera, maxSalto);
+        void Cortar(string clave) => historial?.Cortar(clave, e.Generado);
 
         Cuotas(e, u, ahora, l, silencios, "Claude", q => q.Claude != null, q => q.Claude?.Email,
             q => Analisis.VentanasClaude(q.Claude, ahora, true, u.CuotaAntiguaSeg));
@@ -153,7 +161,7 @@ public static class Avisos
 
         foreach (var q in e.Equipos)
         {
-            RecursosDe(q, u, l, Racha, e.Generado);
+            RecursosDe(q, u, l, Racha, Cortar, e.Generado);
             ConexionDe(q, u, l, Racha, ahora);
             OlvidadasDe(q, e, u, l, ahora);
             MisionDe(q, l);
@@ -286,11 +294,15 @@ public static class Avisos
         }
     }
 
-    static void RecursosDe(Equipo q, Umbrales u, List<Aviso> l, Func<string, bool, int> racha, long generado)
+    static void RecursosDe(Equipo q, Umbrales u, List<Aviso> l, Func<string, bool, int> racha, Action<string> cortar, long generado)
     {
-        var r = q.Recursos;
-        if (r is null) return;
         string n = q.Nombre;
+        var r = q.Recursos;
+        if (r is null)
+        {
+            foreach (var m in new[] { "ram", "cpu", "es", "tempcpu", "gpu", "vram" }) cortar($"{n}|{m}");
+            return;
+        }
         void Add(Severidad sev, string metrica, string titulo, string detalle, string corto) =>
             l.Add(new Aviso(n, null, CategoriaAviso.Recursos, sev, titulo, detalle, generado)
             { Afectados = new[] { n }, Clave = $"rec|{n}|{metrica}", Corto = corto });
@@ -351,6 +363,11 @@ public static class Avisos
                     st == Severidad.Critico ? $"≥ {Texto.Num(u.TempGpuCritico)} °C" : $"≥ {Texto.Num(u.TempGpuAtencion)} °C",
                     $"GPU {Texto.Num(gp.Temp ?? 0)}°C");
         }
+        else
+        {
+            cortar($"{n}|gpu");
+            cortar($"{n}|vram");
+        }
     }
 
     static void ConexionDe(Equipo q, Umbrales u, List<Aviso> l, Func<string, bool, int> racha, long ahora)
@@ -361,9 +378,12 @@ public static class Avisos
         if (fallo)
         {
             bool sostenido = rs >= u.LecturasSsh;
+            string detalleFallo = q.EsLinux
+                ? "en línea en Tailscale, pero el equipo Linux no responde por SSH"
+                : "en línea en Tailscale, pero la sonda de Windows no responde";
             l.Add(new Aviso(n, null, CategoriaAviso.Conexion, sostenido ? Severidad.Atencion : Severidad.Info,
                 "SSH sin respuesta", sostenido
-                    ? "en línea en Tailscale, pero la sonda de Windows no responde"
+                    ? detalleFallo
                     : "en línea en Tailscale; se reintenta en la próxima lectura", null)
             { Afectados = new[] { n }, Clave = $"con|{n}|ssh", Corto = "Sin SSH" });
             return;
@@ -384,14 +404,18 @@ public static class Avisos
             return;
         }
 
-        if (q.UbuntuActivo == false && q.TieneAgentes)
+        if (!q.EsLinux && q.UbuntuActivo == false && q.TieneAgentes)
             l.Add(new Aviso(n, null, CategoriaAviso.Datos, Severidad.Info, "Ubuntu apagado",
                 q.Lectura is long le ? $"cuentas leídas {Texto.Hace(le, ahora)}" : "sin datos de cuentas", q.Lectura)
             { Afectados = new[] { n }, Clave = $"datos|{n}|wsl", Corto = "WSL apagado" });
 
         if (q.Acceso == "ssh" && q.Recursos == null && q.LecturaActual == true && q.Sonda == "fallo")
-            l.Add(new Aviso(n, null, CategoriaAviso.Datos, Severidad.Info, "Windows sin respuesta",
-                "la sonda de recursos no respondió; cuotas y sesiones siguen activas desde WSL", q.Lectura)
+            l.Add(new Aviso(n, null, CategoriaAviso.Datos, Severidad.Info,
+                q.EsLinux ? "Recursos sin respuesta" : "Windows sin respuesta",
+                q.EsLinux
+                    ? "la sonda de recursos no respondió; cuotas y sesiones siguen activas"
+                    : "la sonda de recursos no respondió; cuotas y sesiones siguen activas desde WSL",
+                q.Lectura)
             { Afectados = new[] { n }, Clave = $"datos|{n}|win", Corto = "Sin CPU/RAM" });
     }
 }

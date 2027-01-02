@@ -68,8 +68,10 @@ fi
 input=$(cat)
 US=$'\x1f'
 
-# Copia del ultimo JSON recibido, para comprobar que campos llegan de verdad.
-printf '%s' "$input" > "${TMPDIR:-/tmp}/claude-statusline-last.json" 2>/dev/null
+# Copia de diagnostico solo bajo peticion explicita (STATUSLINE_DEBUG=1), en privado.
+if [ "${STATUSLINE_DEBUG:-}" = "1" ]; then
+  (umask 077; mkdir -p "$HOME/.cache" && printf '%s' "$input" > "$HOME/.cache/claude-statusline-last.json") 2>/dev/null
+fi
 
 R='\033[0m'
 SEP='\033[38;5;242m'
@@ -129,7 +131,7 @@ IFS="$US" read -r cwd proj_dir model_disp effort fast ctx_pct \
         (.output_style.name // ""),
         (.session_name // ""),
         (.prompt_cache.caching_observed // false),
-        (.prompt_cache.warm // true),
+        (if .prompt_cache.warm == null then true else .prompt_cache.warm end),
         (.prompt_cache.expires_at // ""),
         (.pr.number // ""),
         (.pr.review_state // ""),

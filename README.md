@@ -72,11 +72,12 @@ Nothing is installed on the other machines: the probes travel over SSH on every 
 
 | | |
 |---|---|
-| **Quotas per machine** | Percentage **used** (0–100 %) for both Claude and Codex, explicitly labelled (`usado` / `% usado`), with aligned progress bars per window (`5h`, `7d` and per-model limits), remaining quota (`queda X%`) next to the reset time, and detailed tooltips with plan info. Per-model limits (e.g. Fable) never hide the general account quota in the taskbar or tray icon. Accounts shared between machines are merged and marked "también en X" (also on X). |
-| **Sessions, processes and Antigravity (AGY)** | Fleet-wide active count (`N trab. · Mp` / `Nt`) in the taskbar, strip and card header; discreet `Np` process count next to each machine name; per-service breakdown of interactive sessions, non-interactive workers (`claude -p`, `codex exec`, `agy -p`), `+N` working subagents and total OS processes; native Antigravity CLI tracking (`Antigravity` in the detail card, `AGY` in compact views). |
+| **Quotas per machine** | Percentage **used** (0–100 %) for both Claude and Codex, explicitly labelled (`usado` / `% usado`), with aligned progress bars per window (`5h`, `7d` with a weekly pacing tick mark, and per-model limits), remaining quota (`queda X%`) next to the reset time, and detailed tooltips with plan and burn-rate info. Per-model limits (e.g. Fable) never hide the general account quota in the taskbar or tray icon. Accounts shared between machines are merged and marked "también en X" (also on X). |
+| **Sessions, processes and Antigravity (AGY)** | Fleet-wide active count (`N trab. · Mp` / `Nt`) in the taskbar, strip and card header; discreet `Np` process count next to each machine name; per-service breakdown of interactive sessions, non-interactive workers (`claude -p`, `codex exec`, `agy -p`), `+N` working subagents and real OS process counts (never inflated when several sessions share one process); native Antigravity CLI tracking (`Antigravity` in the detail card, `AGY` in compact views). |
+| **On-demand Process Inspector** | Click any hardware tile (`CPU`, `RAM`, `GPU`, `E/S`, `RED`) or choose **Ver procesos…** (right-click or machine detail view) to open a standalone, dark-themed, **read-only** window listing processes sortable by **CPU, RAM, VRAM, GPU, I/O and established TCP connections**, with instant search and 5 s auto-refresh. On Windows hosts it provides separate **Windows / WSL2** tabs (never mixing denominators or falsely attributing `vmmemWSL`), with zero overhead on the 60 s background loop. |
 | **Forgotten sessions** | Claude, Codex or Antigravity sessions that have been waiting with no activity for more than 24 h: "1 olvidada · 2 d" (1 forgotten · 2 d) next to the sessions and an Info alert. |
-| **Quota forecast** | From the app's own reading history it estimates the pace of each account's weekly window. If at that pace it runs out before the reset, the card says so next to the reset: "a este ritmo, se agota jue 18:00" (at this pace, runs out Thu 18:00). |
-| **Resources** | CPU (load, threads and model), RAM, GPU (load, VRAM and temperature), disk (by **free** space, with its total), I/O and network (with the link maximum). Hover over a cell for the component and its limits (see [Maximums](#maximums)). CPU and disk temperature only where the source is reliable (see [Temperatures](#temperatures)). Alerts only with a reason: RAM/VRAM ≥ 85 %, sustained load ≥ 85 % over two consecutive reads, GPU ≥ 80 °C, CPU ≥ 90 °C over two consecutive reads, disk ≥ 60 °C, disk < 20 % free, 20 or more hung PowerShell processes left by cut probes. The card draws a CPU and RAM sparkline for the last 2 h. |
+| **Quota forecast** | From the app's own reading history it estimates the pace of each account's weekly window (hidden when the reading is stale). If at that pace it runs out before the reset, the card says so next to the reset: "a este ritmo, se agota jue 18:00" and the tooltip shows the hourly burn rate (`+%/h`). |
+| **Resources** | CPU (load, threads and model), RAM, GPU (load, VRAM micro-bar and temperature), disk (by **free** space in binary 1024 units, with its total), system-disk I/O (`L` read / `E` write) and network (down, up and link maximum). Hover over a cell for the component, limits, 2 h min/max and the recent Top-3 processes (< 30 s) when available. CPU (`HP BIOS`, `ASUS ATKACPI`, `k10temp Tdie/Tctl`, Intel `coretemp`) and disk temperatures only from reliable sources. Alerts highlight the actual causing value (e.g. VRAM or temperature rather than a healthy `0%`), and sparklines follow configured thresholds, plot both RX and TX on a shared scale, and never bridge missing gaps. |
 | **Tailscale (optional)** | Online or not, direct or relayed connection, exit node and last seen. |
 | **Machine measuring (optional)** | A `pgrep -f` pattern per machine: while a process matches it, "midiendo" (measuring) shows on the strip and the card. |
 | **Mission to-dos (optional)** | Reads a Markdown file with `## N. Title` sections and shows the unanswered ones as Info, with their count on the card. |
@@ -338,9 +339,10 @@ A silenced alert (1 h, 8 h or 24 h) does not count on the taskbar, the strip, th
 | Click the icon or the strip | Pins the card; close it with ✕. |
 | Drag the strip or the pinned card | Moves it; the position is remembered. |
 | Right-click | Menu: Actualizar ahora · Ficha fija en pantalla · Resumen en la barra de Windows · Tira flotante movible · Preferencias… · Iniciar con Windows · Salir. |
-| Right-click a machine on the card | Cerrar N PowerShell colgados… (asks for confirmation) · Copiar «ssh &lt;alias&gt;» · Copiar «ssh -t &lt;alias&gt; … tmux attach» (if it has tmux sessions). Windows SSH opens `cmd.exe`, so the copied command is `ssh -t <alias> wsl.exe -d <distro> tmux attach`. |
+| Right-click a machine on the card | Ver procesos… · Cerrar N PowerShell colgados… (Windows only, asks for confirmation) · Copiar «ssh &lt;alias&gt;» · Copy tmux attach command (`ssh -t <alias> wsl.exe -d <distro> tmux attach` on Windows; `ssh -t <alias> tmux attach` on native Linux). |
+| Click machine name or a metric tile (`CPU`, `RAM`, `GPU`, `E/S`, `RED`) | Machine name opens the machine detail view; metric tiles open the **Process Inspector** pre-sorted by that resource (`DISCO` does not open processes). |
 | Right-click an alert, or "silenciar" on its row | Silence for 1 h · 8 h · 24 h, or remove the silence. |
-| Esc (pinned card) | Closes the card. Wheel, arrows, Page Up/Down, Home and End scroll it. |
+| Esc / F5 | In the single-machine view, `Esc` navigates back; on a pinned card it closes the card; `F5` refreshes now. Wheel, arrows, Page Up/Down, Home and End scroll it. |
 
 **Reading the figures**
 
@@ -353,9 +355,11 @@ A silenced alert (1 h, 8 h or 24 h) does not count on the taskbar, the strip, th
 - "1 olvidada · 2 d" next to the sessions: one session waiting with no activity for 2 days.
 - "a este ritmo, se agota jue 18:00" next to the reset: at the pace of the last 24 h of readings, the weekly window reaches 100 % before it resets. Not shown if it does not run out earlier or with too little data (fewer than 4 readings over 3 h).
 - `CPU 23%` with `20 hilos` below: the percentage is over the machine's total threads (logical processors). The model goes in small print in the card header when it fits whole; hover over the cell for the full name, cores and threads.
-- `DISCO 47%` with `490/934 GB libres` below: used percentage, then free space out of the total. In narrow cells the total is shortened (`142/446G libres`) or left to the tooltip.
+- `DISCO 47%` with `490/934 GB libres` below: used percentage, then free space out of the total (binary 1024 convention for GB and TB, consistent with Windows and Linux). In narrow cells the total is shortened (`142/446G libres`) or left to the tooltip.
+- `E/S 5%` with `L 307K E 2,4M` below: busy-time percentage of the physical system disk (`C:` or `/`; labelled global in the tooltip when falling back to `_Total`) plus **L** (read) and **E** (write) rates.
 - `RED ↓138K` with `↑74K · máx 80M` below: download, upload and link maximum, all in bytes per second (see [Maximums](#maximums)).
-- The thin line at the bottom of each metric card (CPU, RAM, GPU, disk, I/O and network) is its last 2 h. Percentages use a 0–100 scale in the colour of the current band; network usually stays far below its link maximum, so it is scaled to its own peak in the window and drawn in a neutral colour.
+- The thin line at the bottom of each metric card (CPU, RAM, GPU, disk, I/O and network) is its last 2 h (broken cleanly across missing-data gaps). Percentages use a 0–100 scale coloured by your configured thresholds; GPU adds a VRAM micro-bar above its sparkline; network draws both download (blue) and upload (violet) on a shared scale.
+- **Process Inspector**: on Windows, RAM uses `WorkingSetPrivate` (falling back to `WorkingSetSize`, noted in the footer), VRAM/GPU come from WDDM counters (`GPUProcessMemory`/`GPUEngine`), I/O is **total process I/O** (files, network and devices) and TCP shows established connection counts (not throughput). On Linux and WSL2 it reads `/proc/<pid>/stat`, `status`, `io` (user-owned processes without root), `nvidia-smi` / DRM `fdinfo` and `ss`. Windows `vmmemWSL` memory includes Linux cache and kernel overhead and is inspected separately in the WSL2 tab without summing scopes.
 - "midiendo": a process on that machine matches its `midiendo` pattern.
 - Offline machines are hidden from the strip; the card lists them as "Desconectado · visto hace X" (offline · last seen X ago) with Tailscale, or "No responde" without it.
 
@@ -395,6 +399,9 @@ agent-fleet-monitor/
 ├── cuota.sh                     Ubuntu probe: accounts, quotas (5 h & 7 d), sessions and subagents
 ├── recursos.ps1                 Windows probe: resources, GPU, temperatures, network and exit node
 ├── recursos-linux.py            native Linux probe: the same, from /proc and /sys
+├── procesos.sh                  on-demand process inspector orchestrator (read-only)
+├── procesos.ps1                 Windows process probe (Win32_Process + WDDM GPU + TCP)
+├── procesos-linux.py            Linux / WSL2 process probe (/proc + nvidia-smi/fdinfo + ss)
 ├── colgados.ps1                 shared filter for hung PowerShell processes (probe and accion.sh)
 ├── accion.sh                    actions from the card: close hung PowerShell processes
 ├── consulta.py                  optional terminal summary CLI (`python3 consulta.py`)
@@ -411,11 +418,11 @@ agent-fleet-monitor/
     ├── Formato.cs               UI colours, fonts and wording
     ├── Capturas.cs              generates the anonymised docs/capturas
     ├── Revision.cs              --revision: every layout variant at the real screen scale
-    ├── PanelEquipos.Core/       Windows-free net8.0: model, clock, thresholds, analysis, alerts, preferences
+    ├── PanelEquipos.Core/       Windows-free net8.0: model, clock, thresholds, analysis, alerts, preferences, processes
     ├── PanelEquipos.Core.Tests/ xUnit tests for the core
     ├── Render/                  canvas, taskbar/strip styles (Capsules, Classic table, Compact table, Minimal) and card renderer
-    ├── Ventanas/                base window, Resumen (taskbar and strip), Ficha and PreferenciasForm
-    └── Bandeja/                 orchestrator, menu, collector client, icon and notifications
+    ├── Ventanas/                base window, Resumen (taskbar and strip), Ficha, InspectorProcesosForm, TemaOscuro and PreferenciasForm
+    └── Bandeja/                 orchestrator, menu, collector client, process client, icon and notifications
 ```
 
 ## Development

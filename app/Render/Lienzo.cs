@@ -181,7 +181,11 @@ internal sealed class Lienzo
     public void Texto(string t, Font f, Color c, int x, int y, int w = 0, bool derecha = false, bool corta = false)
     {
         if (G is null || string.IsNullOrEmpty(t)) return;
-        var flags = Base | (derecha ? TextFormatFlags.Right : TextFormatFlags.Left) | (corta ? TextFormatFlags.EndEllipsis : 0);
+        var flags = Base
+            | TextFormatFlags.PreserveGraphicsClipping
+            | TextFormatFlags.PreserveGraphicsTranslateTransform
+            | (derecha ? TextFormatFlags.Right : TextFormatFlags.Left)
+            | (corta ? TextFormatFlags.EndEllipsis : 0);
         int ancho = w > 0 ? w : Ancho(t, f) + 2;
         int alto = Math.Max(f.Height + 2, Metrica(f).Base + 6);
         var r = derecha ? new Rectangle(x - ancho, y, ancho, alto) : new Rectangle(x, y, ancho, alto);

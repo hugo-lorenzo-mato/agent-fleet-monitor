@@ -117,8 +117,8 @@ internal static class Formato
 
     public static string Disco(double usadoGb, double totalGb)
     {
-        if (totalGb >= 1000)
-            return $"{(usadoGb / 1000).ToString("0.#", Es)}/{(totalGb / 1000).ToString("0.#", Es)} TB";
+        if (totalGb >= 1024)
+            return $"{(usadoGb / 1024).ToString("0.#", Es)}/{(totalGb / 1024).ToString("0.#", Es)} TB";
         return $"{usadoGb.ToString("0", Es)}/{totalGb.ToString("0", Es)} GB";
     }
 
@@ -170,13 +170,36 @@ internal static class Formato
         : d.Viejo ? Atenuar(BarraPorPct(d.Pct, clara), fondo, 0.62)
         : BarraPorPct(d.Pct, clara);
 
-    /// Tasa compacta para columnas estrechas: "35K", "1,2M" (bytes/s).
+    /// Color de una mini-grafica respetando los umbrales configurados para su metrica.
+    public static Color ColorMetrica(string metrica, double valor, Umbrales u)
+    {
+        double atencion = metrica switch
+        {
+            "ram" or "vram" => u.RamAtencion,
+            "disco" => 100 - u.DiscoLibreAtencionPct,
+            "cpu" or "gpu" or "es" => u.CargaAtencion,
+            _ => 85,
+        };
+        double critico = metrica switch
+        {
+            "ram" or "vram" => u.RamCritico,
+            "disco" => 100 - u.DiscoLibreCriticoPct,
+            _ => Math.Max(atencion, 95),
+        };
+        if (valor >= critico) return Rojo;
+        if (valor >= atencion) return Naranja;
+        if (valor >= atencion * 0.72) return Amarillo;
+        return Verde;
+    }
+
+    /// Tasa compacta para columnas estrechas: "35K", "1,2M", "1,5G" (bytes/s binarios).
     public static string TasaCorta(long? bps)
     {
         if (bps is not long b0) return "—";
         double b = b0;
         if (b < 1024 * 1024) return $"{(b / 1024).ToString("0", Es)}K";
-        return $"{(b / 1024 / 1024).ToString("0.#", Es)}M";
+        if (b < 1024d * 1024 * 1024) return $"{(b / 1024 / 1024).ToString("0.#", Es)}M";
+        return $"{(b / 1024 / 1024 / 1024).ToString("0.#", Es)}G";
     }
 
     public static bool EsPrivada(string ip) =>

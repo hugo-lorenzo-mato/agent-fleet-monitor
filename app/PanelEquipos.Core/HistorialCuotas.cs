@@ -85,16 +85,22 @@ public sealed class HistorialCuotas
     }
 
     /// Cuando se agota la semanal de la cuenta a su ritmo reciente, si es antes del reinicio.
-    public long? Agota(string servicio, string? correo, Ventana? semanal, long ahora, string? equipo = null)
+    public long? Agota(string servicio, string? correo, Ventana? semanal, long ahora, string? equipo = null, long? maxEdad = null) =>
+        DetallePrevision(servicio, correo, semanal, ahora, equipo, maxEdad)?.Agota;
+
+    /// Prevision detallada: momento de agotamiento, pendiente (%/h) y cobertura (h).
+    public (long? Agota, double? RitmoHora, double? CoberturaHoras)? DetallePrevision(
+        string servicio, string? correo, Ventana? semanal, long ahora, string? equipo = null, long? maxEdad = null)
     {
         if (ClaveCuenta(servicio, correo, equipo) is not string clave || semanal?.Reset is not long reset) return null;
         if (semanal.ReinicioCumplido || semanal.Reiniciado || semanal.Pct is not double pct || pct >= 100) return null;
+        if (maxEdad is long lim && semanal.At is long at0 && ahora - at0 > lim) return null;
         if (!Series.TryGetValue(clave, out var s) || Math.Abs(s.Reset - reset) > 3600) return null;
         // La lectura actual manda aunque no se haya guardado (por el espaciado de 5 min).
         var muestras = s.Muestras;
         if (semanal.At is long at && (muestras.Count == 0 || at > muestras[^1].At))
             muestras = muestras.Append(new MuestraCuota { At = at, Pct = pct }).ToList();
-        return Prevision.Agotamiento(muestras, reset, ahora);
+        return Prevision.Evaluar(muestras, reset, ahora, maxEdad ?? Prevision.MaxEdad);
     }
 
     // ---- Persistencia ---------------------------------------------------------
@@ -154,11 +160,15 @@ public static class Prevision
     /// Momento (epoch) en que llegaria al 100 % con la pendiente de minimos
     /// cuadrados de las lecturas recientes, o null si no se agota antes del
     /// reinicio, si no sube o si hay pocos datos.
-    public static long? Agotamiento(IReadOnlyList<MuestraCuota> muestras, long? reset, long ahora)
+    public static long? Agotamiento(IReadOnlyList<MuestraCuota> muestras, long? reset, long ahora) =>
+        Evaluar(muestras, reset, ahora, MaxEdad)?.Agota;
+
+    public static (long? Agota, double? RitmoHora, double? CoberturaHoras)? Evaluar(
+        IReadOnlyList<MuestraCuota> muestras, long? reset, long ahora, long maxEdad = MaxEdad)
     {
         if (reset is not long r || r <= ahora || muestras.Count < MinMuestras) return null;
         var ult = muestras[^1];
-        if (ult.Pct >= 100 || ahora - ult.At > MaxEdad) return null;
+        if (ult.Pct >= 100 || ahora - ult.At > maxEdad) return null;
         var rec = muestras.Where(m => m.At >= ahora - Ventana).ToList();
         if (rec.Count < MinMuestras || ult.At - rec[0].At < MinTramo) return null;
 
@@ -172,13 +182,14 @@ public static class Prevision
         double den = n * sxx - sx * sx;
         if (den <= 0) return null;
         double pendiente = (n * sxy - sx * sy) / den;
-        if (!(pendiente > 0.01)) return null;   // < 0,01 %/h: no se mueve
+        double cobertura = (ult.At - rec[0].At) / 3600.0;
+        if (!(pendiente > 0.01)) return (null, Math.Max(0, pendiente), cobertura);   // < 0,01 %/h: no se mueve
 
         double horas = (100 - ult.Pct) / pendiente;
-        if (!double.IsFinite(horas)) return null;
+        if (!double.IsFinite(horas)) return (null, pendiente, cobertura);
         long t = ult.At + (long)Math.Round(horas * 3600);
         // Despues del reinicio, o ya pasado (la prevision caduco): nada.
-        if (t >= r || t <= ahora) return null;
-        return t;
+        if (t >= r || t <= ahora) return (null, pendiente, cobertura);
+        return (t, pendiente, cobertura);
     }
 }

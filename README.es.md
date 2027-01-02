@@ -70,11 +70,12 @@ En los demás equipos no se instala nada: las sondas viajan por SSH en cada lect
 
 | | |
 |---|---|
-| **Cuotas por equipo** | Porcentaje **usado** (0–100 %) tanto en Claude como en Codex, con etiqueta explícita (`usado` / `% usado`), barras horizontales alineadas por ventana (`5h`, `7d` y límites por modelo), cuánto **queda** libre junto al reinicio y tooltips con plan y detalle. Los límites por modelo (p. ej. Fable) no tapan la cuota general en la barra ni en el icono. Las cuentas compartidas entre equipos se fusionan y se indica «también en X». |
-| **Sesiones, procesos y Antigravity (AGY)** | Indicador global de flota (`N trab. · Mp` / `Nt`) en la barra, la tira y la cabecera de la ficha; recuento discreto `Np` junto al nombre de cada equipo; desglose por servicio entre sesiones interactivas, workers no interactivos (`claude -p`, `codex exec`, `agy -p`), `+N` subagentes trabajando y procesos totales; soporte nativo de Antigravity CLI (`Antigravity` en la ficha, `AGY` en la barra y vistas compactas). |
+| **Cuotas por equipo** | Porcentaje **usado** (0–100 %) tanto en Claude como en Codex, con etiqueta explícita (`usado` / `% usado`), barras horizontales alineadas por ventana (`5h`, `7d` con marca vertical de progreso semanal y límites por modelo), cuánto **queda** libre junto al reinicio y tooltips con plan, ritmo y detalle. Los límites por modelo (p. ej. Fable) no tapan la cuota general en la barra ni en el icono. Las cuentas compartidas entre equipos se fusionan y se indica «también en X». |
+| **Sesiones, procesos y Antigravity (AGY)** | Indicador global de flota (`N trab. · Mp` / `Nt`) en la barra, la tira y la cabecera de la ficha; recuento discreto `Np` junto al nombre de cada equipo; desglose por servicio entre sesiones interactivas, workers no interactivos (`claude -p`, `codex exec`, `agy -p`), `+N` subagentes trabajando y procesos reales del servicio (sin inflarlos cuando varias sesiones comparten proceso); soporte nativo de Antigravity CLI (`Antigravity` en la ficha, `AGY` en la barra y vistas compactas). |
+| **Inspector de procesos bajo demanda** | Haz clic en cualquier casilla de hardware (`CPU`, `RAM`, `GPU`, `E/S`, `RED`) o elige **Ver procesos…** (clic derecho o vista de equipo) para abrir una ventana independiente, oscura y de **solo lectura** con todos los procesos del equipo ordenables por **CPU, RAM, VRAM, GPU, E/S y conexiones TCP**, búsqueda instantánea y auto-refresco cada 5 s. En equipos Windows ofrece selector separado **Windows / WSL2** (sin mezclar denominadores ni atribuir falsamente `vmmemWSL`), sin añadir ninguna sobrecarga al ciclo periódico de 60 s. |
 | **Sesiones olvidadas** | Sesiones de Claude, Codex o Antigravity que llevan más de 24 h en espera y sin actividad: «1 olvidada · 2 d» junto a las sesiones y un aviso Info. |
-| **Previsión de la cuota** | Con el historial de lecturas de la propia aplicación estima el ritmo de la ventana semanal de cada cuenta. Si a ese ritmo se agota antes del reinicio, la ficha lo dice junto al reinicio: «a este ritmo, se agota jue 18:00». |
-| **Recursos** | CPU (uso, hilos y modelo), RAM, GPU (uso, VRAM y temperatura), disco (por espacio **libre**, con su total), E/S y red (con el máximo del enlace). Al pasar el ratón por una casilla salen el componente y sus límites (ver [Máximos](#máximos)). Temperatura del procesador y del disco solo donde la fuente es fiable (ver [Temperaturas](#temperaturas)). Avisa solo con motivo: RAM/VRAM ≥ 85 %, carga sostenida ≥ 85 % en dos lecturas seguidas, GPU ≥ 80 °C, CPU ≥ 90 °C en dos lecturas seguidas, disco ≥ 60 °C, disco con < 20 % libre, 20 o más PowerShell colgados por sondas cortadas. La ficha dibuja una mini-gráfica de CPU y RAM de las últimas 2 h. |
+| **Previsión de la cuota** | Con el historial de lecturas de la propia aplicación estima el ritmo de la ventana semanal de cada cuenta (oculta si el dato es antiguo). Si a ese ritmo se agota antes del reinicio, la ficha lo dice junto al reinicio: «a este ritmo, se agota jue 18:00» y el tooltip detalla la velocidad (`+%/h`). |
+| **Recursos** | CPU (uso, hilos y modelo), RAM, GPU (uso, microbarra de VRAM y temperatura), disco (por espacio **libre**, en base binaria 1024 con su total), E/S del disco del sistema (`L` lectura / `E` escritura) y red (bajada, subida y máximo del enlace). Al pasar el ratón por una casilla salen el componente, sus límites, mín./máx. de las últimas 2 h y el Top-3 de procesos de la última inspección reciente (< 30 s). Temperatura del procesador (`HP BIOS`, `ASUS ATKACPI`, `k10temp Tdie/Tctl`, `coretemp` Intel) y del disco solo donde la fuente es fiable. La severidad colorea el valor causante del aviso (p. ej. VRAM o temperatura, no un «0 %» sano) y las mini-gráficas respetan los umbrales configurados, dibujan bajada y subida en RED y no unen periodos sin datos. |
 | **Tailscale (opcional)** | Conectado o no, conexión directa o por relé, nodo de salida y última vez visto. |
 | **Equipo midiendo (opcional)** | Un patrón de `pgrep -f` por equipo: mientras haya un proceso que case, sale «midiendo» en la tira y en la ficha. |
 | **Pendientes de la misión (opcional)** | Lee un Markdown con secciones `## N. Título` y muestra como Info las que siguen sin respuesta, con su recuento en la ficha. |
@@ -184,6 +185,7 @@ flowchart LR
 | `recursos.ps1` | PowerShell | Windows de cada equipo | CPU, RAM, GPU, disco, E/S, red, temperaturas y nodo de salida se leen desde Windows. |
 | `recursos-linux.py` | Python | Equipos con Linux nativo | Lo mismo que `recursos.ps1`, leído de `/proc` y `/sys` sin privilegios. |
 | `colgados.ps1` | PowerShell | Windows de cada equipo | Filtro común de PowerShell colgados: la sonda lo usa para contarlos y `accion.sh` para cerrarlos, así los dos ven los mismos procesos. |
+| `procesos.sh` · `procesos.ps1` · `procesos-linux.py` | Bash · PowerShell · Python | A petición en Windows, WSL2 o Linux | Sonda bajo demanda y de solo lectura para el inspector de procesos (CPU, RAM, VRAM, GPU, E/S y conexiones TCP establecidas). No se ejecuta en el ciclo de 60 s ni despierta distros WSL paradas. |
 | `accion.sh` | Bash | Ubuntu del equipo principal | Acciones que se piden desde la ficha (hoy, `accion.sh cerrar-colgados <equipo> <máximo> <acceso>`). Usa la misma vía que la sonda: SSH o, en el equipo local, el PowerShell de Windows. |
 | `cuota.sh` | Bash | Ubuntu de cada equipo | Claude Code y Codex guardan cuentas, cuotas y sesiones en `~/.claude` y `~/.codex`. |
 | `statusline/statusline-command.sh` | Bash | Ubuntu, dentro de Claude Code | Status line minimalista. Además de pintarse, guarda la cuota en vivo para el panel. |
@@ -336,9 +338,10 @@ Un aviso silenciado (1 h, 8 h o 24 h) no cuenta en la barra, la tira, la insigni
 | Clic en el icono o la tira | Deja la ficha fija; se cierra con la ✕. |
 | Arrastrar la tira o la ficha fija | La mueve; la posición se recuerda. |
 | Clic derecho | Menú: Actualizar ahora · Ficha fija en pantalla · Resumen en la barra de Windows · Tira flotante movible · Preferencias… · Iniciar con Windows · Salir. |
-| Clic derecho sobre un equipo de la ficha | Cerrar N PowerShell colgados… (pide confirmación) · Copiar «ssh &lt;alias&gt;» · Copiar «ssh -t &lt;alias&gt; … tmux attach» (si tiene sesiones de tmux). El SSH de Windows abre `cmd.exe`, así que lo que se copia es `ssh -t <alias> wsl.exe -d <distro> tmux attach`. |
+| Clic derecho sobre un equipo de la ficha | Ver procesos… · Cerrar N PowerShell colgados… (solo Windows, pide confirmación) · Copiar «ssh &lt;alias&gt;» · Copiar el comando para engancharse a tmux (en Windows usa `wsl.exe -d <distro> tmux attach`; en Linux nativo `ssh -t <alias> tmux attach`). |
+| Clic en el nombre o en una casilla (`CPU`, `RAM`, `GPU`, `E/S`, `RED`) | El nombre abre la vista de detalle del equipo; las casillas abren el **Inspector de procesos** ya ordenado por esa métrica (`DISCO` no abre procesos). |
 | Clic derecho sobre un aviso, o «silenciar» en su fila | Silenciar 1 h · 8 h · 24 h, o quitar el silencio. |
-| Esc (ficha fija) | Cierra la ficha. La rueda, las flechas, RePág/AvPág, Inicio y Fin la desplazan. |
+| Esc / F5 | En la vista de un equipo, `Esc` vuelve a la pestaña anterior; en ficha fija cierra la ficha; `F5` actualiza ahora. La rueda, las flechas, RePág/AvPág, Inicio y Fin desplazan el contenido. |
 
 **Cómo se leen las cifras**
 
@@ -351,9 +354,11 @@ Un aviso silenciado (1 h, 8 h o 24 h) no cuenta en la barra, la tira, la insigni
 - «1 olvidada · 2 d» junto a las sesiones: una sesión en espera y sin actividad desde hace 2 días.
 - «a este ritmo, se agota jue 18:00» junto al reinicio: al ritmo de las últimas 24 h de lecturas, la semanal llega al 100 % antes de reiniciarse. No sale si no se agota antes o si hay pocos datos (menos de 4 lecturas en 3 h).
 - `CPU 23%` y debajo `20 hilos`: el porcentaje es sobre el total de hilos (procesadores lógicos) del equipo. El modelo va en pequeño en la cabecera de la tarjeta, si cabe entero; al pasar el ratón por la casilla salen el nombre completo, los núcleos y los hilos.
-- `DISCO 47%` y debajo `490/934 GB libres`: porcentaje usado y, debajo, espacio libre sobre el total. En casillas estrechas el total se abrevia (`142/446G libres`) o queda solo en el tooltip.
+- `DISCO 47%` y debajo `490/934 GB libres`: porcentaje usado y, debajo, espacio libre sobre el total (convención binaria 1024 para GB y TB, coherente con Windows y Linux). En casillas estrechas el total se abrevia (`142/446G libres`) o queda solo en el tooltip.
+- `E/S 5%` y debajo `L 307K E 2,4M`: porcentaje de tiempo ocupado del disco físico del sistema (`C:` o `/`; si solo hay contador agregado, el tooltip lo indica como global) y tasas de **L**ectura y **E**scritura.
 - `RED ↓138K` y debajo `↑74K · máx 80M`: bajada, subida y máximo del enlace, todo en bytes por segundo (ver [Máximos](#máximos)).
-- La línea fina al pie de cada tarjeta de métricas (CPU, RAM, GPU, disco, E/S y red) son sus últimas 2 h. Los porcentajes van en escala 0–100 y en el color del tramo actual; la red suele ir muy por debajo del máximo de su enlace, así que se escala a su propio máximo de la ventana y va en color neutro.
+- La línea fina al pie de cada tarjeta de métricas (CPU, RAM, GPU, disco, E/S y red) son sus últimas 2 h (se corta si hubo huecos sin lectura). Los porcentajes van en escala 0–100 coloreados según tus umbrales; GPU añade encima una microbarra de VRAM; RED dibuja bajada (azul) y subida (violeta) sobre la misma escala.
+- En el **Inspector de procesos**: en Windows la RAM usa `WorkingSetPrivate` (si falla, `WorkingSetSize` indicado en el pie), VRAM y GPU salen de contadores WDDM (`GPUProcessMemory`/`GPUEngine`), la E/S es la **E/S total del proceso** (ficheros, red y dispositivos) y TCP cuenta conexiones establecidas (no caudal). En Linux y WSL2 se leen `/proc/<pid>/stat`, `status`, `io` (sin privilegios solo para procesos propios), `nvidia-smi` / DRM `fdinfo` y `ss`. La memoria de `vmmemWSL` en Windows incluye caché y kernel de WSL2 y se inspecciona aparte en la pestaña WSL2 sin mezclar totales.
 - «midiendo»: en ese equipo hay un proceso que casa con su patrón `midiendo`.
 - Los equipos desconectados no salen en la tira; en la ficha aparecen como «Desconectado · visto hace X» (con Tailscale) o «No responde» (sin él).
 
@@ -393,6 +398,9 @@ agent-fleet-monitor/
 ├── cuota.sh                     sonda de Ubuntu: cuentas, cuotas (5 h y 7 d), sesiones y subagentes
 ├── recursos.ps1                 sonda de Windows: recursos, GPU, temperaturas, red y nodo de salida
 ├── recursos-linux.py            sonda de Linux nativo: lo mismo, desde /proc y /sys
+├── procesos.sh                  orquestador bajo demanda del inspector de procesos (solo lectura)
+├── procesos.ps1                 sonda de procesos de Windows (Win32_Process + WDDM GPU + TCP)
+├── procesos-linux.py            sonda de procesos de Linux nativo y WSL2 (/proc + nvidia-smi/fdinfo + ss)
 ├── colgados.ps1                 filtro común de PowerShell colgados (sonda y accion.sh)
 ├── accion.sh                    acciones desde la ficha: cerrar PowerShell colgados
 ├── consulta.py                  resumen opcional en terminal (`python3 consulta.py`)
@@ -409,11 +417,11 @@ agent-fleet-monitor/
     ├── Formato.cs               colores, fuentes y textos de la interfaz
     ├── Capturas.cs              genera docs/capturas anonimizadas
     ├── Revision.cs              --revision: todas las variantes de diseño a la escala real
-    ├── PanelEquipos.Core/       net8.0 sin Windows: Modelo, Reloj, Umbrales, Analisis, Avisos, Preferencias
+    ├── PanelEquipos.Core/       net8.0 sin Windows: Modelo, Reloj, Umbrales, Analisis, Avisos, Preferencias, Procesos
     ├── PanelEquipos.Core.Tests/ pruebas xUnit del núcleo
     ├── Render/                  Lienzo, estilos de barra/tira (Cápsulas, Tabla clásica, Tabla compacta, Mínimo) y FichaRender
-    ├── Ventanas/                Flotante (base), Resumen (barra y tira), Ficha y PreferenciasForm
-    └── Bandeja/                 orquestador, menú, cliente del recolector, icono y globos
+    ├── Ventanas/                Flotante (base), Resumen (barra y tira), Ficha, InspectorProcesosForm, TemaOscuro y PreferenciasForm
+    └── Bandeja/                 orquestador, menú, cliente del recolector, cliente de procesos, icono y globos
 ```
 
 ## Desarrollo

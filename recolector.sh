@@ -38,9 +38,9 @@ NOW=$(date +%s)
 LIMITE=$((NOW + ${PANEL_PRESUPUESTO:-55}))
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=3)
 # La sonda de Windows viaja comprimida (gzip + base64) dentro de -Command con
-# stdin vacio (</dev/null): cabe holgadamente bajo el limite de 8191 caracteres
-# de cmd.exe (~5,4 KB) y evita el bloqueo del pipe stdin (~4 KB) de OpenSSH para
-# Windows 9.5p2 (que colgaba ~50 % de sondas remotas y la fuga del 13-14/12/2026).
+# stdin vacio (</dev/null): cabe bajo el limite de 8191 caracteres de cmd.exe
+# y evita el bloqueo del pipe stdin (~4 KB) de OpenSSH para Windows 9.5p2
+# (que colgaba ~50 % de sondas remotas y la fuga del 13-14/12/2026).
 # Un vigilante en otro runspace mata el proceso a los 22 s (antes del timeout local
 # de 25 s) pase lo que pase, y al terminar se cierra directo con Kill().
 PS_WATCHDOG_S=22
@@ -105,16 +105,30 @@ estado_tailscale() {
     end' "$TMP/ts.json" 2>/dev/null || echo desconocido
 }
 
-guardar_o_restaurar() {  # <prefijo tmp> <nombre saneado>
-  local f=$1 safe=$2 copia cache="$STATE/ubuntu-$2.json"
+hash_equipo() {
+  printf '%s' "$1" | sha256sum | cut -c1-12
+}
+
+guardar_o_restaurar() {  # <prefijo tmp> <nombre saneado> <nombre real> <slug unico: 1|0>
+  local f=$1 safe=$2 nombre=$3 unico=$4 h copia dir="$STATE/v2"
+  h=$(hash_equipo "$nombre")
+  local cache="$dir/ubuntu-$safe-$h.json" antiguo="$STATE/ubuntu-$safe.json"
+  mkdir -p "$dir"
   if objeto_valido "$f.ubu"; then
     touch "$f.fresco"
-    if copia=$(mktemp "$STATE/ubuntu-$safe.XXXXXXXX"); then
+    if copia=$(mktemp "$dir/ubuntu-$safe-$h.XXXXXXXX"); then
       cp "$f.ubu" "$copia" && mv -f "$copia" "$cache"
       rm -f "$copia"
     fi
   elif objeto_valido "$cache"; then
     cp "$cache" "$f.ubu"
+  elif [ "$unico" = "1" ] && objeto_valido "$antiguo"; then
+    # Migracion segura desde la cache v1 solo si el slug no colisiona con otro equipo.
+    cp "$antiguo" "$f.ubu"
+    if copia=$(mktemp "$dir/ubuntu-$safe-$h.XXXXXXXX"); then
+      cp -p "$antiguo" "$copia" && mv -f "$copia" "$cache"
+      rm -f "$copia"
+    fi
   else
     : >"$f.ubu"
   fi
@@ -141,14 +155,13 @@ script_cuota() {  # <midiendo> <pendientes>
 sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes> <zona termica> <sistema>
   local f=$1 h=$2 distro=$3 mide=$4 pend=$5 zona=$6 sistema=$7
   touch "$f.intentado"
-  # Ubuntu nativo. Leer recursos y sesiones por SSH directamente, sin PowerShell ni WSL.
+  # Linux nativo. Leer recursos y sesiones por SSH directamente, sin PowerShell ni WSL.
+  # Si falla la sonda de recursos se intenta cuota.sh igualmente (como el respaldo de Windows).
   if [ "$sistema" = linux ] && [ "$h" != local ]; then
     timeout "$(restante 12)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" 'python3 -' <"$DIR/recursos-linux.py" 2>/dev/null \
       | grep '^{' | tail -1 >"$f.res"
-    if objeto_valido "$f.res"; then
-      script_cuota "$mide" "$pend" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "bash -s -- $consulta" 2>/dev/null \
-        | grep '^{' | tail -1 >"$f.ubu"
-    fi
+    script_cuota "$mide" "$pend" | timeout "$(restante 25)" "$SSH_BIN" "${SSH_OPTS[@]}" "$h" "bash -s -- $consulta" 2>/dev/null \
+      | grep '^{' | tail -1 >"$f.ubu"
   elif [ "$h" = "local" ]; then
     en_windows timeout "$(restante 25)" "$PS_EXE" -NoProfile -NonInteractive -Command "$(comando_ps "$distro" "$zona")" </dev/null 2>/dev/null \
       | tr -d '\r' | grep '^{' | tail -1 >"$f.res"
@@ -179,9 +192,16 @@ sonda() {  # sonda <prefijo tmp> <ssh|local> <distro> <midiendo> <pendientes> <z
   objeto_valido "$f.res" || : >"$f.res"
 }
 
+declare -A _slug_count=()
+while IFS=$'\x1f' read -r _ nombre _ _ _ _ _ _ _; do
+  s=${nombre//[^A-Za-z0-9_-]/_}
+  _slug_count[$s]=$(( ${_slug_count[$s]:-0} + 1 ))
+done <"$TMP/lista"
+
 pids=()
 while IFS=$'\x1f' read -r i nombre tsname ssh distro mide pend zona sistema; do
   safe=${nombre//[^A-Za-z0-9_-]/_}
+  unico=0; [ "${_slug_count[$safe]:-0}" -eq 1 ] && unico=1
   distro=${distro//[^A-Za-z0-9._-]/}
   zona=${zona//[^A-Za-z0-9_]/}
   [ -n "$distro" ] || distro=Ubuntu
@@ -193,10 +213,10 @@ while IFS=$'\x1f' read -r i nombre tsname ssh distro mide pend zona sistema; do
   red=$(estado_tailscale "$tsname")
   if [ "$red" = "offline" ] && [ "$ssh" != "local" ]; then
     # Desconectado segun Tailscale: no se intenta, pero conserva su ultima lectura.
-    guardar_o_restaurar "$f" "$safe"
+    guardar_o_restaurar "$f" "$safe" "$nombre" "$unico"
     continue
   fi
-  { sonda "$f" "$ssh" "$distro" "$mide" "$pend" "$zona" "$sistema"; guardar_o_restaurar "$f" "$safe"; } & pids+=($!)
+  { sonda "$f" "$ssh" "$distro" "$mide" "$pend" "$zona" "$sistema"; guardar_o_restaurar "$f" "$safe" "$nombre" "$unico"; } & pids+=($!)
 done <"$TMP/lista"
 for p in "${pids[@]}"; do wait "$p"; done
 
@@ -221,7 +241,7 @@ fi
     elif [ -f "$f.intentado" ]; then sonda=fallo
     else sonda=omitida; fi
     [ -z "$first" ] && printf ','; first=""
-    jq -n -c --arg n "$nombre" --arg t "$tsname" --arg s "$ssh" --arg d "${distro:-Ubuntu}" --arg sonda "$sonda" \
+    jq -n -c --arg n "$nombre" --arg t "$tsname" --arg s "$ssh" --arg d "${distro:-Ubuntu}" --arg sonda "$sonda" --arg sis "${sistema:-windows}" \
       --slurpfile resl "$f.res" --slurpfile ubul "$f.ubu" --argjson fresco "$fresco" --slurpfile ts "$TMP/ts.json" \
       --arg pend "$pend" '
       ($resl[0] // null) as $res | (($ubul[0] // null) | if type == "object" and $pend == "" then del(.pendientes) else . end) as $ubu
@@ -231,6 +251,7 @@ fi
          else ([$T.Peer // {} | .[]? | select(es)] | first // null) end) as $p
       | {nombre: $n, acceso: (if $s == "null" then "sin acceso" elif $s == "local" then "local" else "ssh" end),
          ssh_alias: (if $s == "null" or $s == "local" then null else $s end),
+         sistema: $sis,
          distro: $d, sonda: $sonda,
          tailscale: (if $p == null then null else
            {online: ($p.online // $p.Online // false), propio: ($p.propio // false),
@@ -264,7 +285,7 @@ fi
                  else . end;
     # La lectura mas reciente; se descartan horas en el futuro (relojes desfasados).
     def freshest: map(select(. != null and .pct != null and .at != null and .at <= $now + 300)) | max_by(.at) // null;
-    def correo: if type == "string" then ascii_downcase else null end;
+    def correo: if type == "string" then (gsub("^\\s+|\\s+$"; "") | if length > 0 then ascii_downcase else null end) else null end;
     .equipos as $E
   # Candidatos de Claude por cuenta (vivo de la barra y copia de /usage).
   | ([ $E[] | .ubuntu // empty | .claude as $c | select(($c.email | correo) != null)
@@ -291,7 +312,7 @@ fi
   # Si un equipo tiene cuota local pero sin correo (auth.json sin id_token), se
   # conserva normalizada y sin fusionar con otros equipos.
   | def cx_semanal($c):
-      if ($c | type) == "object" and (($c.ventana_min // 10080) > 300) and $c.pct != null
+      if ($c | type) == "object" and (($c.ventana_min // 10080) == 10080) and $c.pct != null
       then ($c | del(.cinco, .alcanzado, .plan) | .reset |= iso | .at |= iso) + {fuente: "registro"}
       else null end;
     def cx_cinco($c):
@@ -309,8 +330,8 @@ fi
      | from_entries) as $CX
   | {generado: $now,
      equipos: [ $E[] | . as $e
-       | {nombre, acceso, ssh_alias, distro, sonda, tailscale, recursos,
-          ubuntu_activo: (.recursos.ubuntu // null),
+       | {nombre, acceso, ssh_alias, sistema, distro, sonda, tailscale, recursos,
+          ubuntu_activo: (if (.recursos | type) == "object" and (.recursos | has("ubuntu")) then .recursos.ubuntu else null end),
           lectura: (.ubuntu.leido // null),
           lectura_actual: .fresco,
           tokens_codex_hoy: (.ubuntu.tokens_codex_hoy // null),
@@ -320,9 +341,9 @@ fi
           sesiones: (.ubuntu.sesiones // null),
           antigravity: (.ubuntu.antigravity // null),
           claude: (if (.ubuntu.claude.email | correo) == null then null else
-                   {email: .ubuntu.claude.email, plan: .ubuntu.claude.plan} + ($CL[.ubuntu.claude.email | correo] // {}) end),
+                   {email: (.ubuntu.claude.email | gsub("^\\s+|\\s+$"; "")), plan: .ubuntu.claude.plan} + ($CL[.ubuntu.claude.email | correo] // {}) end),
           codex:  (if (.ubuntu.codex.email | correo) != null then
-                   {email: .ubuntu.codex.email, plan: .ubuntu.codex.plan} + ($CX[.ubuntu.codex.email | correo] // {semanal: null, cinco: null})
+                   {email: (.ubuntu.codex.email | gsub("^\\s+|\\s+$"; "")), plan: .ubuntu.codex.plan} + ($CX[.ubuntu.codex.email | correo] // {semanal: null, cinco: null})
                    elif (.ubuntu.codex.cuota | type) == "object" then
                    {email: null, plan: (.ubuntu.codex.plan // null),
                     semanal: ([cx_semanal(.ubuntu.codex.cuota)] | freshest | resolve),

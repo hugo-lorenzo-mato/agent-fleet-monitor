@@ -42,9 +42,16 @@ internal sealed class FichaRender
     public Func<string, bool>? Copiar;
     /// Pide el menu contextual de una zona («aviso» o «equipo») desde un boton pintado.
     public Action<string, string>? AbrirMenu;
+    /// Abre el inspector de procesos de un equipo, opcionalmente ordenado por una metrica.
+    public Action<string, OrdenProcesos?>? AbrirProcesos;
+    /// Instantanea reciente (< 30 s) en memoria para enriquecer tooltips sin nuevas sondas.
+    public Func<string, InstantaneaProcesos?>? ObtenerProcesosRecientes;
 
     /// Copia y lo anuncia en la cabecera («Copiado: …»).
     public void CopiarTexto(string texto) => HacerCopia(texto);
+
+    /// Vuelve a la pestaña anterior si estamos en la vista de un equipo.
+    public void VolverAtras() { if (Filtro == "equipo") IrA(FiltroAnterior); }
 
     string? _avisoCopia;
     bool _copiaOk;
@@ -89,7 +96,7 @@ internal sealed class FichaRender
         var eqs = Datos?.Equipos ?? new();
         return filtro switch
         {
-            "agentes" => eqs.Where(q => (q.Claude != null || q.Codex != null || (Contenido.Antigravity && q.TieneAntigravity))
+            "agentes" => eqs.Where(q => Analisis.EsEquipoConAgentes(q, Contenido, Datos, Ahora, Umbrales.DatosViejosSeg)
                 && (Contenido.Desconectados || Analisis.EnLinea(q))).ToList(),
             "equipo" => eqs.Where(q => q.Nombre == EquipoFoco).ToList(),
             _ => eqs.ToList(),
@@ -623,10 +630,28 @@ internal sealed class FichaRender
             l.FondoTexto = Formato.Fondo;
         }
         l.Clic(r, () => IrA(FiltroAnterior));
+        var q = Visibles("equipo").FirstOrDefault();
+        if (q is { Acceso: "local" or "ssh" } && Analisis.EnLinea(q))
+        {
+            string etProc = "Procesos…";
+            int wp = l.Ancho(etProc, fb) + l.S(16);
+            var rp = new Rectangle(der - wp, y, wp, h);
+            if (l.Pinta)
+            {
+                bool hov = l.EnHover(rp);
+                Color bg = hov ? Formato.Atenuar(Formato.Texto, Formato.Boton, 0.08) : Formato.Boton;
+                Color bd = hov ? Formato.Atenuar(Formato.Texto, Formato.Borde, 0.22) : Formato.Borde;
+                l.RedondeadoConBorde(bg, bd, rp, l.S(6));
+                l.FondoTexto = bg;
+                l.Texto(etProc, fb, Formato.Texto, rp.X + l.S(8), rp.Y + l.S(4));
+                l.FondoTexto = Formato.Fondo;
+            }
+            string nomEq = q.Nombre;
+            l.Clic(rp, () => AbrirProcesos?.Invoke(nomEq, null));
+        }
         y += h + l.S(10);
 
         _misionVariosOrigenes = false;
-        var q = Visibles("equipo").FirstOrDefault();
         if (q is null)
         {
             l.Texto("Ese equipo ya no está en los datos.", l.F("normal"), Formato.Tenue, izq, y);
@@ -774,7 +799,7 @@ internal sealed class FichaRender
         int hGraf = HistRecursos != null ? l.S(9) : 0;
         int hCeldas = fBig.Height + fNp.Height + l.S(16) + hGraf;
         int hBody = l.S(10) + hCeldas + l.S(10) + FilasCuota(l.Medidor(), q, 0, 0, 0);
-        if (q.UbuntuActivo == false && q.TieneAgentes) hBody += fP.Height + l.S(8);
+        if (!q.EsLinux && q.UbuntuActivo == false && q.TieneAgentes) hBody += fP.Height + l.S(8);
         int hTotal = hBand + hBody + l.S(4);
 
         var g = l.G;
@@ -798,11 +823,22 @@ internal sealed class FichaRender
         Color dot = Avisos.MaximaDe(q.Nombre) is { } sd ? Formato.PorSeveridad(sd) : Formato.Verde;
         l.Punto(dot, x0 + pad, yh + (fEq.Height - d) / 2, d);
         int xn = x0 + pad + d + l.S(8);
-        l.Texto(q.Nombre, fEq, Formato.Texto, xn, yh);
-        int xb = xn + l.Ancho(q.Nombre, fEq) + l.S(10);
+        int wNom = l.Ancho(q.Nombre, fEq);
+        var rNom = new Rectangle(xn - l.S(2), yh - l.S(2), wNom + l.S(4), fEq.Height + l.S(4));
+        bool hovNom = Filtro != "equipo" && l.EnHover(rNom);
+        l.Texto(q.Nombre, fEq, hovNom ? Formato.Codex : Formato.Texto, xn, yh);
+        if (Filtro != "equipo")
+        {
+            string nomEquipo = q.Nombre;
+            l.Clic(rNom, () => IrA("equipo", nomEquipo));
+            l.Tip(rNom, $"Ver detalle y avisos de {q.Nombre}");
+        }
+        int xb = xn + wNom + l.S(10);
 
-        string badge = avisosRec.Count == 0 ? "Recursos OK" : string.Join(" · ", avisosRec.Take(3).Select(a => a.Corto));
-        Color bFg = Formato.PorSeveridad(sevRec);
+        string badge = avisosRec.Count > 0 ? string.Join(" · ", avisosRec.Take(3).Select(a => a.Corto))
+            : q.DatosParciales ? "Datos parciales" : "Recursos OK";
+        Color bFg = avisosRec.Count > 0 ? Formato.PorSeveridad(sevRec)
+            : q.DatosParciales ? Formato.Amarillo : Formato.PorSeveridad(null);
         Font fBp = l.F("micro");
         int hBg = fBp.Height + l.S(5);
         xb += l.Pastilla(badge, fBp, bFg, Formato.Atenuar(bFg, Formato.TarjetaCab, avisosRec.Count == 0 ? 0.14 : 0.19),
@@ -813,7 +849,7 @@ internal sealed class FichaRender
         int derCab = BotonSsh(l, q, x1 - pad, yh, fEq);
         var meta = new List<string> { Via(q) };
         if (salidaMay == null || r.Salida != salidaMay)
-            if (r.Salida != null || q.Tailscale != null)
+            if (r.Salida != null || (q.Tailscale != null && r.SalidaConocida != false))
                 meta.Add(r.Salida is string s ? $"sale por {s}" : "sin exit node");
         if (r.EncendidoS is long enc) meta.Add($"encendido {Formato.Duracion(enc)}");
         string textoMeta = string.Join(" · ", meta);
@@ -823,24 +859,33 @@ internal sealed class FichaRender
             textoMeta = $"{modelo} · {textoMeta}";
         l.Texto(textoMeta, fP, Formato.Tenue, derCab, yh + (fEq.Height - fP.Height) / 2, wMeta, derecha: true, corta: true);
 
-        // --- Rejilla de celdas de hardware (sin barras) ---
+        // --- Rejilla de celdas de hardware ---
+        // Severidad unificada desde avisosRec (respeta histeresis y silencios) y
+        // coloreando el valor causante (p. ej. temperatura o VRAM, no un «0%» sano).
         l.FondoTexto = Formato.Tarjeta;
         int y = y0 + hBand + l.S(10);
         string cpuSub = string.Join(" · ", new[] { r.Temp?.Cpu is double tc ? $"{tc:0}°" : null, r.CpuHilos is > 0 ? $"{r.CpuHilos} hilos" : null }.OfType<string>());
-        var celdas = new List<(string lbl, string val, string sub, Severidad? sev)>
+        var sevCpuVal = SevAviso(avisosRec, "cpu");
+        var sevCpuSub = SevAviso(avisosRec, "tempcpu");
+        var sevRamVal = SevAviso(avisosRec, "ram");
+        var sevDiscoVal = SevAviso(avisosRec, "disco");
+        var sevDiscoSub = SevAviso(avisosRec, "tempdisco");
+        var sevEsVal = SevAviso(avisosRec, "es");
+
+        var celdas = new List<(string lbl, string val, string sub, Severidad? sev, Severidad? sevVal, Severidad? sevSub)>
         {
-            // La temperatura colorea la celda solo con su aviso activo (sostenida), no por un pico.
-            ("CPU", Formato.Pct(r.Cpu), cpuSub, Max(Avisos_NivelCarga(r.Cpu), SevAviso(avisosRec, "tempcpu"))),
-            ("RAM", Formato.Pct(r.RamPct), r.RamUsada is double ru && r.RamTot is double rt ? $"{ru.ToString("0.#", Formato.Es)}/{rt:0} GB" : "", PanelEquipos.Avisos.NivelRam(r.RamPct, u)),
+            ("CPU", Formato.Pct(r.Cpu), cpuSub, Max(sevCpuVal, sevCpuSub), sevCpuVal, sevCpuSub),
+            ("RAM", Formato.Pct(r.RamPct), r.RamUsada is double ru && r.RamTot is double rt ? $"{ru.ToString("0.#", Formato.Es)}/{rt:0} GB" : "", sevRamVal, sevRamVal, null),
         };
         if (r.Gpu is { EsDedicada: true } gp)
         {
             string sub = gp.VramUsada is double vu && gp.VramTot is double vt ? $"{vu.ToString("0.#", Formato.Es)}/{vt:0} GB" : "";
             if (gp.Temp is double t) sub += (sub.Length > 0 ? " " : "") + $"{t:0}°";
-            var sev = Max(Max(Avisos_NivelCarga(gp.Pct), PanelEquipos.Avisos.NivelRam(gp.VramPct, u)), PanelEquipos.Avisos.NivelTemp(gp.Temp, u));
-            celdas.Add(("GPU", Formato.Pct(gp.Pct), sub, sev));
+            var sevGpuVal = SevAviso(avisosRec, "gpu");
+            var sevGpuSub = Max(SevAviso(avisosRec, "vram"), SevAviso(avisosRec, "temp"));
+            celdas.Add(("GPU", Formato.Pct(gp.Pct), sub, Max(sevGpuVal, sevGpuSub), sevGpuVal, sevGpuSub));
         }
-        else if (_ranuras?.Contains("gpu") == true) celdas.Add(("GPU", "—", "", null));
+        else if (_ranuras?.Contains("gpu") == true) celdas.Add(("GPU", "—", "", null, null, null));
         // Subtitulos con el maximo del equipo, del mas claro al mas corto: se usa el primero que cabe entero
         // y, si no cabe ninguno, el normal (el maximo esta tambien en el tooltip de la casilla).
         var conMaximo = new Dictionary<string, string[]>();
@@ -853,43 +898,77 @@ internal sealed class FichaRender
             if (discoSub.Length > 0) discoSub += " · ";
             discoSub += PanelEquipos.Texto.EspacioLibre(dl, null);
         }
-        celdas.Add(("DISCO", Formato.Pct(r.DiscoPct), discoSub, Max(PanelEquipos.Avisos.NivelDisco(r, u), SevAviso(avisosRec, "tempdisco"))));
+        celdas.Add(("DISCO", Formato.Pct(r.DiscoPct), discoSub, Max(sevDiscoVal, sevDiscoSub), sevDiscoVal, sevDiscoSub));
         if (r.DiscoActivo is double da)
-            celdas.Add(("E/S", Formato.Pct(da), $"↓{Formato.TasaCorta(r.DiscoLee)} ↑{Formato.TasaCorta(r.DiscoEsc)}", Avisos_NivelCarga(da)));
-        else if (_ranuras?.Contains("es") == true) celdas.Add(("E/S", "—", "", null));
+            celdas.Add(("E/S", Formato.Pct(da), $"L {Formato.TasaCorta(r.DiscoLee)} E {Formato.TasaCorta(r.DiscoEsc)}", sevEsVal, sevEsVal, null));
+        else if (_ranuras?.Contains("es") == true) celdas.Add(("E/S", "—", "", null, null, null));
         if (r.RedRx != null)
         {
             string sube = $"↑{Formato.TasaCorta(r.RedTx)}";
-            celdas.Add(("RED", $"↓{Formato.TasaCorta(r.RedRx)}", sube, null));
+            celdas.Add(("RED", $"↓{Formato.TasaCorta(r.RedRx)}", sube, null, null, null));
             if (PanelEquipos.Texto.TopeRed(r.RedBw) is string tope) conMaximo["RED"] = new[] { $"{sube} · máx {tope}" };
         }
-        else if (_ranuras?.Contains("red") == true) celdas.Add(("RED", "—", "", null));
+        else if (_ranuras?.Contains("red") == true) celdas.Add(("RED", "—", "", null, null, null));
 
         int gap = l.S(7), n = celdas.Count;
         int cellW = (w - 2 * pad - (n - 1) * gap) / n, wSub = cellW - l.S(16);
         Font fMi = l.F("micro");
+        bool puedeProcesos = q.Acceso is "local" or "ssh" && Analisis.EnLinea(q);
+        var procReciente = puedeProcesos ? ObtenerProcesosRecientes?.Invoke(q.Nombre) : null;
         for (int k = 0; k < n; k++)
         {
             int cx = x0 + pad + k * (cellW + gap);
-            var (lbl, val, sub, sev) = celdas[k];
+            var (lbl, val, sub, sev, sevVal, sevSub) = celdas[k];
             if (conMaximo.TryGetValue(lbl, out var cm)) sub = cm.FirstOrDefault(t => l.Ancho(t, fNp) <= wSub) ?? sub;
+            var rCelda = new Rectangle(cx, y, cellW, hCeldas);
+            bool vacia = lbl == "GPU" ? r.Gpu is not { EsDedicada: true } : val == "—";
+            var ordenProc = puedeProcesos && !vacia ? AnalisisProcesos.OrdenDeCasilla(lbl) : null;
+            bool hovCelda = ordenProc != null && l.EnHover(rCelda);
             Color ac = Formato.PorSeveridad(sev);
-            Color cBg = sev != null ? Formato.Atenuar(ac, Formato.Tarjeta, 0.14) : Formato.Celda;
-            Color cBd = sev != null ? Formato.Atenuar(ac, Formato.Tarjeta, 0.48) : Formato.Linea;
-            l.RedondeadoConBorde(cBg, cBd, new Rectangle(cx, y, cellW, hCeldas), l.S(7));
+            Color cBg = sev != null ? Formato.Atenuar(ac, Formato.Tarjeta, 0.14)
+                : hovCelda ? Formato.Atenuar(Formato.Texto, Formato.Celda, 0.05) : Formato.Celda;
+            Color cBd = sev != null ? Formato.Atenuar(ac, Formato.Tarjeta, 0.48)
+                : hovCelda ? Formato.Borde : Formato.Linea;
+            l.RedondeadoConBorde(cBg, cBd, rCelda, l.S(7));
             l.FondoTexto = cBg;
             int px = cx + l.S(8), py = y + l.S(6);
             int yBaseCelda = l.BaseEnCentro(fBig, py + fBig.Height / 2);
             l.Texto(lbl, fMi, Formato.Tenue, px, l.YEnBase(fMi, yBaseCelda));
-            bool vacia = val == "—";
-            l.Texto(val, fBig, sev != null ? ac : vacia ? Formato.Gris : Formato.Texto, cx + cellW - l.S(8), l.YEnBase(fBig, yBaseCelda), derecha: true);
+            Color colVal = sevVal != null ? Formato.PorSeveridad(sevVal) : vacia ? Formato.Gris : Formato.Texto;
+            l.Texto(val, fBig, colVal, cx + cellW - l.S(8), l.YEnBase(fBig, yBaseCelda), derecha: true);
             int ySub = py + fBig.Height + l.S(2);
-            if (!vacia) l.Tip(new Rectangle(cx, y, cellW, hCeldas), TooltipCelda(lbl, r));
-            if (sub.Length > 0) l.Texto(sub, fNp, Formato.Tenue, px, ySub, wSub, corta: true);
+            if (!vacia)
+            {
+                l.Tip(rCelda, TooltipCelda(lbl, q, r, procReciente, ordenProc));
+                if (ordenProc is { } ord)
+                {
+                    string nomEq = q.Nombre;
+                    l.Clic(rCelda, () => AbrirProcesos?.Invoke(nomEq, ord));
+                }
+            }
+            Color colSub = sevSub != null ? Formato.PorSeveridad(sevSub) : Formato.Tenue;
+            if (sub.Length > 0) l.Texto(sub, fNp, colSub, px, ySub, wSub, corta: true);
             if (hGraf > 0 && !vacia && MetricaDe(lbl) is string met)
             {
-                // A todo lo ancho de la tarjeta, bajo el texto: igual en todas las metricas.
-                var rg = new Rectangle(px, y + hCeldas - l.S(6) - hGraf, cellW - l.S(16), hGraf);
+                // En GPU, reservamos una microbarra fina de VRAM encima de la mini-grafica de carga.
+                int wGraf = cellW - l.S(16);
+                int yGrafTop = y + hCeldas - l.S(6) - hGraf;
+                int hGrafEfectivo = hGraf;
+                if (lbl == "GPU" && r.Gpu?.VramPct is double vpct)
+                {
+                    int hBarV = Math.Max(2, l.S(2));
+                    var rb = new Rectangle(px, yGrafTop, wGraf, hBarV);
+                    l.Redondeado(Formato.Linea, rb, l.S(1));
+                    if (vpct > 0)
+                    {
+                        Color cv = sevSub != null ? Formato.PorSeveridad(sevSub) : Formato.ColorMetrica("vram", vpct, u);
+                        int fw = Math.Clamp((int)Math.Round(wGraf * vpct / 100.0), l.S(2), wGraf);
+                        l.Redondeado(cv, new Rectangle(px, yGrafTop, fw, hBarV), l.S(1));
+                    }
+                    yGrafTop += hBarV + l.S(2);
+                    hGrafEfectivo = Math.Max(l.S(4), hGraf - hBarV - l.S(2));
+                }
+                var rg = new Rectangle(px, yGrafTop, wGraf, hGrafEfectivo);
                 double? actual = met switch
                 {
                     "cpu" => r.Cpu, "ram" => r.RamPct, "gpu" => r.Gpu?.Pct, "disco" => r.DiscoPct, "es" => r.DiscoActivo, _ => null,
@@ -901,7 +980,7 @@ internal sealed class FichaRender
         y += hCeldas + l.S(10);
 
         y = FilasCuota(l, q, x0 + pad, x1 - pad, y);
-        if (q.UbuntuActivo == false && q.TieneAgentes)
+        if (!q.EsLinux && q.UbuntuActivo == false && q.TieneAgentes)
         {
             string t = q.Lectura is long le ? $"Ubuntu apagado · cuentas leídas {PanelEquipos.Texto.Hace(le, Ahora)}" : "Ubuntu apagado · sin datos de cuentas";
             l.Texto(t, fP, Formato.Tenue, x0 + pad, y, w - 2 * pad, corta: true);
@@ -910,25 +989,105 @@ internal sealed class FichaRender
         return hTotal;
     }
 
-    /// Componente y maximos de cada casilla (sin las lineas que la sonda no da; vacio si no hay ninguna).
-    static string TooltipCelda(string casilla, Recursos r)
+    /// Componente, maximos, estadisticas de 2 h y Top-3 reciente (si existe) de cada casilla.
+    string TooltipCelda(string casilla, Equipo q, Recursos r, InstantaneaProcesos? procReciente, OrdenProcesos? ordenProc)
     {
         static string Junta(params string?[] t) => string.Join(" · ", t.OfType<string>());
-        string?[] lineas = casilla switch
+        var lineas = new List<string>();
+        void Pon(string? s) { if (!string.IsNullOrWhiteSpace(s)) lineas.Add(s); }
+
+        switch (casilla)
         {
-            "CPU" => new[] { r.CpuNombre, Junta(r.CpuNucleos is > 0 ? $"{r.CpuNucleos} núcleos" : null, r.CpuHilos is > 0 ? $"{r.CpuHilos} hilos" : null) },
-            "GPU" when r.Gpu is { } g => new[]
+            case "CPU":
+                Pon(r.CpuNombre);
+                Pon(Junta(r.CpuNucleos is > 0 ? $"{r.CpuNucleos} núcleos" : null, r.CpuHilos is > 0 ? $"{r.CpuHilos} hilos" : null));
+                if (r.Temp?.Cpu is double tc)
+                    Pon($"Temperatura: {tc:0} °C" + (!string.IsNullOrEmpty(r.Temp.CpuFuente) ? $" ({r.Temp.CpuFuente})" : ""));
+                break;
+            case "RAM":
+                if (r.RamUsada is double ru && r.RamTot is double rt)
+                    Pon($"{ru.ToString("0.#", Formato.Es)} de {rt.ToString("0.#", Formato.Es)} GB en uso ({Formato.Pct(r.RamPct)})");
+                if (r.RamLibre is double rl)
+                    Pon($"{rl.ToString("0.#", Formato.Es)} GB disponibles");
+                break;
+            case "GPU" when r.Gpu is { } g:
+                Pon(g.Nombre);
+                if (g.VramUsada is double vu && g.VramTot is double vt)
+                    Pon($"VRAM: {vu.ToString("0.#", Formato.Es)} de {vt.ToString("0.#", Formato.Es)} GB ({Formato.Pct(g.VramPct)})");
+                if (g.Temp is double t)
+                    Pon($"{t:0}°" + (g.TempMargen is double m ? m > 0 ? $" · a {m:0}° de su máximo" : " · en su máximo" : ""));
+                if (g.VatiosMax is > 0 and double wm)
+                    Pon(g.Vatios is double wa ? $"{wa:0} W de {wm:0} W máximo" : $"{wm:0} W máximo");
+                break;
+            case "DISCO":
+                Pon(r.DiscoInfo?.Nombre);
+                if (r.DiscoLibre is double dl) Pon(PanelEquipos.Texto.EspacioLibre(dl, r.DiscoTot));
+                if (r.Temp?.Disco is double td)
+                    Pon($"Temperatura: {td:0} °C" + (r.Temp.DiscoAmbito == "global" ? " (máx. NVMe/SATA)" : ""));
+                break;
+            case "E/S":
+                if (r.DiscoEsAmbito == "global")
+                    Pon("E/S global de todos los discos físicos");
+                else
+                {
+                    Pon(r.DiscoInfo?.Nombre);
+                    Pon(PanelEquipos.Texto.ConexionDisco(r.DiscoInfo));
+                    Pon(q.EsLinux ? "Disco físico del volumen raíz (/)" : "Disco físico que contiene C:");
+                }
+                Pon("L = lectura · E = escritura · El % es tiempo ocupado");
+                break;
+            case "RED":
+                if (PanelEquipos.Texto.VelocidadRed(r.RedBw) is string v)
+                {
+                    Pon($"Conexión a {v}: máximo {PanelEquipos.Texto.TopeRed(r.RedBw)}/s");
+                    Pon("Es la velocidad del enlace: con Wi-Fi varía y rinde bastante menos");
+                }
+                if (r.RedAmbito == "varias")
+                    Pon("Tráfico agregado de varias interfaces activas");
+                Pon("Gráfica: azul bajada · violeta subida (misma escala)");
+                break;
+        }
+
+        if (HistRecursos != null && MetricaDe(casilla) is string met)
+        {
+            if (met == "red")
             {
-                g.Nombre,
-                g.Temp is double t ? $"{t:0}°" + (g.TempMargen is double m ? m > 0 ? $" · a {m:0}° de su máximo" : " · en su máximo" : "") : null,
-                g.VatiosMax is > 0 and double wm ? (g.Vatios is double wa ? $"{wa:0} W de {wm:0} W máximo" : $"{wm:0} W máximo") : null,
-            },
-            "DISCO" => new[] { r.DiscoInfo?.Nombre, r.DiscoLibre is double dl ? PanelEquipos.Texto.EspacioLibre(dl, r.DiscoTot) : null },
-            "E/S" => new[] { r.DiscoInfo?.Nombre, PanelEquipos.Texto.ConexionDisco(r.DiscoInfo), "El % es el tiempo que el disco está ocupado" },
-            "RED" when PanelEquipos.Texto.VelocidadRed(r.RedBw) is string v => new[] { $"Conexión a {v}: máximo {PanelEquipos.Texto.TopeRed(r.RedBw)} por segundo", "Es la velocidad del enlace: con Wi-Fi varía y rinde bastante menos" },
-            _ => Array.Empty<string?>(),
-        };
-        return string.Join("\n", lineas.Where(t => !string.IsNullOrWhiteSpace(t)));
+                var rRx = HistRecursos.Rango(q.Nombre, "red", Ahora);
+                var rTx = HistRecursos.Rango(q.Nombre, "red_tx", Ahora);
+                if (rRx is { } x && rTx is { } y)
+                    Pon($"Últimas 2 h · ↓ máx {Formato.TasaCorta((long)x.max)} · ↑ máx {Formato.TasaCorta((long)y.max)}");
+            }
+            else if (HistRecursos.Rango(q.Nombre, met, Ahora) is { } rng)
+                Pon($"Últimas 2 h · mín {rng.min:0}% · máx {rng.max:0}%");
+        }
+
+        if (ordenProc is { } ord)
+        {
+            if (procReciente != null)
+            {
+                var top = AnalisisProcesos.TopReciente(procReciente, ord, Ahora, 3);
+                if (top.Count > 0)
+                {
+                    Pon($"Última inspección ({PanelEquipos.Texto.Hace(procReciente.Capturado, Ahora)}):");
+                    foreach (var p in top)
+                    {
+                        string vTxt = ord switch
+                        {
+                            OrdenProcesos.Cpu => p.CpuPct is double d ? $"{d.ToString("0.0", Formato.Es)}%" : "—",
+                            OrdenProcesos.Ram => PanelEquipos.Texto.Bytes(p.RamBytes),
+                            OrdenProcesos.Vram => PanelEquipos.Texto.Bytes(p.VramBytes),
+                            OrdenProcesos.Io => Formato.TasaCorta(p.IoTotalBps),
+                            OrdenProcesos.Tcp => $"{p.TcpEstablecidas ?? 0} TCP",
+                            _ => "",
+                        };
+                        Pon($"  {p.Nombre} · {vTxt}");
+                    }
+                }
+            }
+            Pon("Clic para abrir el inspector de procesos");
+        }
+
+        return string.Join("\n", lineas);
     }
 
     Severidad? Avisos_NivelCarga(double? pct) => PanelEquipos.Avisos.NivelCarga(pct, Umbrales);
@@ -955,24 +1114,44 @@ internal sealed class FichaRender
         "CPU" => "cpu", "RAM" => "ram", "GPU" => "gpu", "DISCO" => "disco", "E/S" => "es", "RED" => "red", _ => null,
     };
 
-    /// Mini-grafica de las ultimas 2 h: linea fina sin ejes en el hueco libre de
-    /// la segunda linea de la celda. Los porcentajes van en escala 0-100 y en el
-    /// color de su tramo; la red, que no es un porcentaje, se escala a su propio
-    /// maximo de la ventana y va en color neutro.
+    /// Mini-grafica de las ultimas 2 h: parte en segmentos ante huecos temporales
+    /// (> 3 min) para no unir periodos sin datos. Porcentajes coloreados segun Umbrales;
+    /// RED dibuja bajada (azul) y subida (violeta) sobre la misma escala.
     void MiniGrafica(Lienzo l, string equipo, string metrica, Rectangle r, double? actual)
     {
-        if (!l.Pinta || HistRecursos is null || r.Width < l.S(22) || r.Height < l.S(5)) return;
-        var serie = HistRecursos.Serie(equipo, metrica, Ahora);
-        if (serie.Count < 2) return;
-        bool relativa = metrica == "red";
-        double tope = relativa ? Math.Max(1, serie.Max(p => p.V)) : 100;
+        if (!l.Pinta || HistRecursos is null || r.Width < l.S(22) || r.Height < l.S(4)) return;
         long t0 = Ahora - HistorialRecursos.Ventana;
-        var pts = serie.Select(p => new PointF(
-            r.Left + (float)Math.Clamp((p.T - t0) / (double)HistorialRecursos.Ventana, 0, 1) * r.Width,
-            r.Bottom - (float)(Math.Clamp(p.V / tope, 0, 1)) * r.Height)).ToArray();
-        Color c = relativa ? Formato.Atenuar(Formato.Tenue, Formato.Celda, 0.85)
-            : Formato.Atenuar(Formato.PorPorcentaje(actual ?? serie[^1].V), Formato.Celda, 0.85);
-        l.Polilinea(c, pts, Math.Max(1f, l.S(1.2)));
+        float grosor = Math.Max(1f, l.S(1.2));
+
+        void PintarTramos(List<List<PuntoSerie>> tramos, double tope, Color col)
+        {
+            foreach (var seg in tramos)
+            {
+                if (seg.Count < 2) continue;
+                var pts = seg.Select(p => new PointF(
+                    r.Left + (float)Math.Clamp((p.T - t0) / (double)HistorialRecursos.Ventana, 0, 1) * r.Width,
+                    r.Bottom - (float)Math.Clamp(p.V / tope, 0, 1) * r.Height)).ToArray();
+                l.Polilinea(col, pts, grosor);
+            }
+        }
+
+        if (metrica == "red")
+        {
+            var segRx = HistRecursos.Segmentos(equipo, "red", Ahora);
+            var segTx = HistRecursos.Segmentos(equipo, "red_tx", Ahora);
+            double maxRx = segRx.SelectMany(s => s).Select(p => p.V).DefaultIfEmpty(0).Max();
+            double maxTx = segTx.SelectMany(s => s).Select(p => p.V).DefaultIfEmpty(0).Max();
+            double tope = Math.Max(1, Math.Max(maxRx, maxTx));
+            PintarTramos(segTx, tope, Formato.Atenuar(Formato.Antigravity, Formato.Celda, 0.72));
+            PintarTramos(segRx, tope, Formato.Atenuar(Formato.Codex, Formato.Celda, 0.85));
+            return;
+        }
+
+        var tramos = HistRecursos.Segmentos(equipo, metrica, Ahora);
+        if (!tramos.Any(s => s.Count >= 2)) return;
+        double ultimo = actual ?? tramos[^1][^1].V;
+        Color c = Formato.Atenuar(Formato.ColorMetrica(metrica, ultimo, Umbrales), Formato.Celda, 0.85);
+        PintarTramos(tramos, 100, c);
     }
 
     static Severidad? Max(Severidad? a, Severidad? b) => a is null ? b : b is null ? a : (Severidad)Math.Max((int)a, (int)b);
@@ -1054,27 +1233,38 @@ internal sealed class FichaRender
         bool lecturaViva = ses != null;
         var vCl = Contenido.Claude && q.Claude is { } cl0 ? FiltrarVentanas(Analisis.VentanasClaude(cl0, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg)) : new();
         var vCx = Contenido.Codex && q.Codex is { } cx0 ? FiltrarVentanas(Analisis.VentanasCodex(cx0, Ahora, Contenido.Cinco, Umbrales.CuotaAntiguaSeg)) : new();
+        bool hayCl = Contenido.Claude && (q.Claude != null || (ses?.Claude ?? 0) > 0 || (ses?.ClaudeProcesosEfectivos ?? 0) > 0);
+        bool hayCx = Contenido.Codex && (q.Codex != null || (ses?.Codex ?? 0) > 0 || (ses?.CodexProcesosEfectivos ?? 0) > 0);
         bool hayAgy = Contenido.Antigravity && (q.TieneAntigravity || (ses?.Agy ?? 0) > 0 || (ses?.AgyProcesos ?? 0) > 0);
         int wSvc = Math.Max(l.S(60), hayAgy ? l.Ancho("Antigravity", l.F("fuerte")) + l.S(10) : 0);
         // Ranuras alineadas entre Claude y Codex dentro de la tarjeta: 5h y 7d caen en la misma columna.
         bool hay5h = vCl.Any(d => d.EsCinco) || vCx.Any(d => d.EsCinco);
         bool hay7d = vCl.Any(d => d.Etiqueta == "7d") || vCx.Any(d => d.Etiqueta == "7d");
         var modelos = vCl.Where(d => d.EsModelo).Select(d => d.Etiqueta).Distinct().ToList();
+        string entorno = q.EsLinux ? "Linux" : "WSL";
 
-        if (Contenido.Claude && q.Claude is { } cl)
-            y = FilaCuota(l, "Claude", Formato.Claude, cl.Email, cl.Plan, Analisis.Comparten(Datos, q, true),
-                vCl, hay5h, hay7d, modelos, wSvc,
+        if (hayCl)
+        {
+            var cl = q.Claude;
+            var prev = HistCuotas?.DetallePrevision("Claude", cl?.Email, cl?.Semanal, Ahora, q.Nombre, Umbrales.CuotaAntiguaSeg);
+            y = FilaCuota(l, "Claude", Formato.Claude, cl?.Email, cl?.Plan, cl != null ? Analisis.Comparten(Datos, q, true) : new(),
+                vCl, hay5h, hay7d, modelos, wSvc, entorno, Analisis.ProgresoSemanal(cl?.Semanal, Ahora),
                 lecturaViva, ses?.Claude ?? 0, ses?.ClaudeActivas ?? 0, ses?.ClaudeAgentes ?? 0,
                 ses?.ClaudeWorkers ?? 0, ses?.ClaudeProcesosEfectivos ?? 0, "worker", "workers",
                 izq, der, y,
-                ses?.ClaudeOlvidadas ?? 0, ses?.ClaudeOlvidadaS ?? 0, HistCuotas?.Agota("Claude", cl.Email, cl.Semanal, Ahora, q.Nombre));
-        if (Contenido.Codex && q.Codex is { } cx)
-            y = FilaCuota(l, "Codex", Formato.Codex, cx.Email, cx.Plan, Analisis.Comparten(Datos, q, false),
-                vCx, hay5h, hay7d, modelos, wSvc,
+                ses?.ClaudeOlvidadas ?? 0, ses?.ClaudeOlvidadaS ?? 0, prev?.Agota, prev?.RitmoHora, prev?.CoberturaHoras);
+        }
+        if (hayCx)
+        {
+            var cx = q.Codex;
+            var prev = HistCuotas?.DetallePrevision("Codex", cx?.Email, cx?.Semanal, Ahora, q.Nombre, Umbrales.CuotaAntiguaSeg);
+            y = FilaCuota(l, "Codex", Formato.Codex, cx?.Email, cx?.Plan, cx != null ? Analisis.Comparten(Datos, q, false) : new(),
+                vCx, hay5h, hay7d, modelos, wSvc, entorno, Analisis.ProgresoSemanal(cx?.Semanal, Ahora),
                 lecturaViva, ses?.Codex ?? 0, ses?.CodexActivas ?? 0, ses?.CodexAgentes ?? 0,
                 ses?.CodexWorkers ?? 0, ses?.CodexProcesosEfectivos ?? 0, "exec", "exec",
                 izq, der, y,
-                ses?.CodexOlvidadas ?? 0, ses?.CodexOlvidadaS ?? 0, HistCuotas?.Agota("Codex", cx.Email, cx.Semanal, Ahora, q.Nombre));
+                ses?.CodexOlvidadas ?? 0, ses?.CodexOlvidadaS ?? 0, prev?.Agota, prev?.RitmoHora, prev?.CoberturaHoras);
+        }
         if (hayAgy)
             y = FilaAntigravity(l, wSvc, lecturaViva, q.Antigravity?.Actividad != false,
                 ses?.Agy ?? 0, ses?.AgyActivas ?? 0, ses?.AgyAgentes ?? 0,
@@ -1122,19 +1312,22 @@ internal sealed class FichaRender
             izqTxt = $"de {PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")}"
                 + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "")
                 + (workers > 0 ? $" · {workers} worker{(workers == 1 ? "" : "s")}" : "")
-                + (procesos > sesiones ? $" · {procesos} proc." : "");
+                + (procesos != sesiones ? $" · {procesos} proc." : "");
             l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
         else if (sesiones > 0)
         {
             izqTxt = $"{PanelEquipos.Texto.Plural(sesiones, "sesión", "sesiones")} en espera"
                 + (Contenido.Subagentes && agentes > 0 ? $" · +{PanelEquipos.Texto.Plural(agentes, "subagente", "subagentes")}" : "")
-                + (procesos > sesiones ? $" · {procesos} proc." : "");
+                + (workers > 0 ? $" · {workers} worker{(workers == 1 ? "" : "s")}" : "")
+                + (procesos != sesiones ? $" · {procesos} proc." : "");
             l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
         else if (procesos > 0)
         {
-            izqTxt = $"sin sesiones · {procesos} proc.";
+            izqTxt = "sin sesiones"
+                + (workers > 0 ? $" · {workers} worker{(workers == 1 ? "" : "s")}" : "")
+                + $" · {procesos} proc.";
             l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
         else
@@ -1166,10 +1359,10 @@ internal sealed class FichaRender
             : ventanas;
 
     int FilaCuota(Lienzo l, string servicio, Color colSvc, string? email, string? plan, List<string> otros,
-        List<CuotaDom> ventanas, bool hay5h, bool hay7d, List<string> modelosTarjeta, int wSvc,
+        List<CuotaDom> ventanas, bool hay5h, bool hay7d, List<string> modelosTarjeta, int wSvc, string entorno, double? progresoSemanal,
         bool lecturaViva, int sesiones, int activas, int agentes, int workers, int procesos, string etWorkerSing, string etWorkerPlur,
         int izq, int der, int y,
-        int olvidadas, long olvidadaS, long? agota)
+        int olvidadas, long olvidadaS, long? agota, double? ritmoHora, double? coberturaHoras)
     {
         Font fN = l.F("normal"), fP = l.F("peq"), fNum = l.F("num"), fMi = l.F("micro"), fF = l.F("fuerte");
         l.Linea(Formato.LineaSuave, izq, y, der, y);
@@ -1232,9 +1425,16 @@ internal sealed class FichaRender
                             int fw = Math.Clamp((int)Math.Round(sw * d.UsadoRedondeado / 100.0), l.S(2), sw);
                             l.Redondeado(c, new Rectangle(xv, yBar, fw, hBar), l.S(1));
                         }
+                        if (d.Etiqueta == "7d" && progresoSemanal is double prog)
+                        {
+                            int xm = xv + Math.Clamp((int)Math.Round(sw * prog), 1, Math.Max(1, sw - 2));
+                            l.Linea(Formato.Texto, xm, yBar - l.S(1), xm, yBar + hBar + l.S(1), Math.Max(1f, l.S(1.2)));
+                        }
                     }
                     l.Tip(new Rectangle(xv - l.S(2), y - l.S(2), sw + l.S(4), fN.Height + hBar + l.S(5)),
-                        TooltipVentana(servicio, plan, d, d.Etiqueta == "7d" ? agota : null));
+                        TooltipVentana(servicio, plan, d, d.Etiqueta == "7d" ? agota : null,
+                            d.Etiqueta == "7d" ? ritmoHora : null, d.Etiqueta == "7d" ? coberturaHoras : null,
+                            d.Etiqueta == "7d" ? progresoSemanal : null));
                 }
                 xv += sw + (i < ranuras.Count - 1 ? gapSlot : 0);
             }
@@ -1294,7 +1494,7 @@ internal sealed class FichaRender
         int xs = xe;
         string izqTxt = "";
         string detProc = (workers > 0 ? $" · {workers} {(workers == 1 ? etWorkerSing : etWorkerPlur)}" : "")
-            + (procesos > sesiones ? $" · {procesos} proc." : "");
+            + (procesos != sesiones ? $" · {procesos} proc." : "");
         if (!Contenido.Sesiones) { }
         else if (!lecturaViva) l.Texto(izqTxt = "sesiones sin lectura actual", fP, Formato.Gris, xs, yT);
         else if (sesiones > 0 && activas > 0)
@@ -1312,9 +1512,9 @@ internal sealed class FichaRender
                 + detProc;
             l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
-        else if (procesos > 0)
+        else if (procesos > 0 || workers > 0)
         {
-            izqTxt = $"sin sesiones · {procesos} proc.";
+            izqTxt = "sin sesiones" + detProc;
             l.Texto(izqTxt, fP, Formato.Tenue, xs, yT);
         }
         else l.Texto(izqTxt = "sin sesiones", fP, Formato.Gris, xs, yT);
@@ -1323,7 +1523,7 @@ internal sealed class FichaRender
         {
             int interactivas = Math.Max(0, sesiones - workers);
             l.Tip(new Rectangle(xe, y, Math.Max(l.S(40), xFin - xe), hLinea),
-                $"{servicio}: {activas} trabajando de {PanelEquipos.Texto.Plural(sesiones, "sesión abierta", "sesiones abiertas")} en WSL"
+                $"{servicio}: {activas} trabajando de {PanelEquipos.Texto.Plural(sesiones, "sesión abierta", "sesiones abiertas")} en {entorno}"
                 + $" ({interactivas} interactivas" + (workers > 0 ? $", {workers} {(workers == 1 ? etWorkerSing : etWorkerPlur)}" : "") + ")"
                 + $"\nProcesos del servicio en marcha: {procesos}"
                 + (Contenido.Subagentes && agentes > 0 ? $"\n+{PanelEquipos.Texto.Plural(agentes, "subagente trabajando", "subagentes trabajando")}" : ""));
@@ -1390,7 +1590,8 @@ internal sealed class FichaRender
         return y + hLinea + l.S(6);
     }
 
-    string TooltipVentana(string servicio, string? plan, CuotaDom d, long? agota)
+    string TooltipVentana(string servicio, string? plan, CuotaDom d, long? agota,
+        double? ritmoHora = null, double? coberturaHoras = null, double? progresoSemanal = null)
     {
         string cab = servicio + (string.IsNullOrWhiteSpace(plan) ? "" : $" ({plan})");
         string nom = d.EsCinco ? "Ventana de 5 h" : d.Etiqueta == "7d" ? "Ventana semanal (7d)" : $"Límite de modelo {d.Etiqueta}";
@@ -1399,12 +1600,18 @@ internal sealed class FichaRender
             lineas.Add("Reinicio cumplido · pendiente de nueva lectura");
         else
             lineas.Add($"{d.UsadoRedondeado}% usado · queda {d.QuedaRedondeado}% libre");
+        if (progresoSemanal is double prog)
+            lineas.Add($"Transcurrido {Math.Round(prog * 100):0}% de la semana (marca vertical)");
         if (d.At is long at)
             lineas.Add($"Leído {PanelEquipos.Texto.Hace(at, Ahora)}" + (d.Viejo ? $" (dato antiguo > {Umbrales.CuotaAntiguaMin} min)" : ""));
         if (d.Reset is long r && r > Ahora)
             lineas.Add($"Reinicio: {PanelEquipos.Texto.Cuando(r, Ahora)} ({PanelEquipos.Texto.Falta(r - Ahora)})");
         if (agota is long ta)
-            lineas.Add($"Previsión: a este ritmo se agota {PanelEquipos.Texto.DiaHora(ta, Ahora)}");
+        {
+            string ritmo = ritmoHora is double rh && coberturaHoras is double ch
+                ? $" (+{rh.ToString("0.#", Formato.Es)}%/h en {ch.ToString("0.#", Formato.Es)} h)" : "";
+            lineas.Add($"Previsión: a este ritmo se agota {PanelEquipos.Texto.DiaHora(ta, Ahora)}{ritmo}");
+        }
         return string.Join("\n", lineas);
     }
 
@@ -1442,8 +1649,16 @@ internal sealed class FichaRender
         if (sshFail) l.Punto(Formato.Naranja, x0 + pad, yh + (fEq.Height - d) / 2, d);
         else if (online) l.Aro(Formato.Verde, x0 + pad, yh + (fEq.Height - d) / 2, d);
         else l.Punto(Formato.Gris, x0 + pad, yh + (fEq.Height - d) / 2, d);
-        l.Texto(q.Nombre, fEq, online || sshFail ? Formato.Texto : Formato.Tenue, x0 + pad + d + l.S(8), yh);
-        int xNom = x0 + pad + d + l.S(8) + l.Ancho(q.Nombre, fEq) + l.S(10);
+        int wNomC = l.Ancho(q.Nombre, fEq);
+        var rNomC = new Rectangle(x0 + pad + d + l.S(8) - l.S(2), yh - l.S(2), wNomC + l.S(4), fEq.Height + l.S(4));
+        bool hovNomC = Filtro != "equipo" && l.EnHover(rNomC);
+        l.Texto(q.Nombre, fEq, hovNomC ? Formato.Codex : (online || sshFail ? Formato.Texto : Formato.Tenue), x0 + pad + d + l.S(8), yh);
+        if (Filtro != "equipo")
+        {
+            string nomEquipo = q.Nombre;
+            l.Clic(rNomC, () => IrA("equipo", nomEquipo));
+        }
+        int xNom = x0 + pad + d + l.S(8) + wNomC + l.S(10);
         if (online) xNom += PastillaProcesosEquipo(l, q, xNom, yh, fEq, Formato.Tarjeta);
         if (Analisis.Midiendo(q, Datos, Ahora, Umbrales.DatosViejosSeg)) xNom += MarcaMidiendo(l, xNom, yh, fEq, Formato.Tarjeta) + l.S(10);
 

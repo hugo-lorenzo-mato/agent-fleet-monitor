@@ -12,40 +12,57 @@ internal static class MenusFicha
         !string.IsNullOrWhiteSpace(d) && d.All(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_') ? d : null;
 
     /// Comandos que se ofrecen para copiar: «ssh alias» y, con sesiones de tmux,
-    /// el de engancharse a ellas. El SSH de Windows abre cmd.exe, asi que para tmux
-    /// hay que entrar en su WSL con wsl.exe.
+    /// el de engancharse a ellas. En Windows el SSH abre cmd.exe (usa wsl.exe);
+    /// en Linux nativo ejecuta tmux directamente.
     public static List<(string etiqueta, string texto)> Comandos(Equipo q)
     {
         string distro = Distro(q.Recursos?.DistroActiva) ?? Distro(q.Distro) ?? "Ubuntu";
         var l = new List<(string, string)>();
+        bool tmuxVivo = q.SesionesTmux > 0 && q.LecturaActual == true;
         if (!string.IsNullOrEmpty(q.SshAlias))
         {
             l.Add(($"Copiar «ssh {q.SshAlias}»", $"ssh {q.SshAlias}"));
-            if (q.SesionesTmux > 0)
-                l.Add(($"Copiar «ssh -t {q.SshAlias} … tmux attach»", $"ssh -t {q.SshAlias} wsl.exe -d {distro} tmux attach"));
+            if (tmuxVivo)
+            {
+                if (q.EsLinux)
+                    l.Add(($"Copiar «ssh -t {q.SshAlias} tmux attach»", $"ssh -t {q.SshAlias} tmux attach"));
+                else
+                    l.Add(($"Copiar «ssh -t {q.SshAlias} … tmux attach»", $"ssh -t {q.SshAlias} wsl.exe -d {distro} tmux attach"));
+            }
         }
-        else if (q.Acceso == "local" && q.SesionesTmux > 0)
+        else if (q.Acceso == "local" && tmuxVivo)
             l.Add(("Copiar «wsl.exe … tmux attach»", $"wsl.exe -d {distro} tmux attach"));
         return l;
     }
 
     /// cerrar(nombre, cuantos, acceso): acceso es «local» o el alias SSH que se vio.
-    public static ContextMenuStrip Equipo(Equipo q, Action<string, int, string>? cerrar, Action<string>? copiar, bool ocupado = false)
+    public static ContextMenuStrip Equipo(
+        Equipo q, Action<string, int, string>? cerrar, Action<string>? copiar,
+        Action<string, OrdenProcesos?>? procesos = null, bool ocupado = false)
     {
         var m = new ContextMenuStrip();
         m.Items.Add(Titulo(q.Nombre));
         m.Items.Add(new ToolStripSeparator());
-        int col = q.Recursos?.Colgados ?? 0;
         string nombre = q.Nombre;
-        string acceso = q.Acceso == "local" ? "local" : q.SshAlias ?? "";
-        string etiquetaCierre = ocupado ? "Cerrando PowerShell colgados…"
-            : col > 0 ? $"Cerrar {col} PowerShell colgados…" : "Cerrar PowerShell colgados (ninguno)";
-        m.Items.Add(new ToolStripMenuItem(etiquetaCierre, null, (_, _) => cerrar?.Invoke(nombre, col, acceso))
-        { Enabled = !ocupado && col > 0 && acceso.Length > 0 && q.Acceso is "local" or "ssh" });
+        bool accesible = q.Acceso is "local" or "ssh" && Analisis.EnLinea(q);
+        m.Items.Add(new ToolStripMenuItem("Ver procesos…", null, (_, _) => procesos?.Invoke(nombre, null))
+        { Enabled = accesible });
+
+        if (!q.EsLinux)
+        {
+            int col = q.Recursos?.Colgados ?? 0;
+            string acceso = q.Acceso == "local" ? "local" : q.SshAlias ?? "";
+            string etiquetaCierre = ocupado ? "Cerrando PowerShell colgados…"
+                : col > 0 ? $"Cerrar {col} PowerShell colgados…" : "Cerrar PowerShell colgados (ninguno)";
+            m.Items.Add(new ToolStripMenuItem(etiquetaCierre, null, (_, _) => cerrar?.Invoke(nombre, col, acceso))
+            { Enabled = !ocupado && col > 0 && acceso.Length > 0 && q.Acceso is "local" or "ssh" });
+        }
+
         var comandos = Comandos(q);
         if (comandos.Count > 0) m.Items.Add(new ToolStripSeparator());
         foreach (var (etiqueta, texto) in comandos)
             m.Items.Add(new ToolStripMenuItem(etiqueta, null, (_, _) => copiar?.Invoke(texto)) { ToolTipText = texto });
+        TemaOscuro.Aplicar(m);
         return m;
     }
 
@@ -66,6 +83,7 @@ internal static class MenusFicha
             int horas = h;
             m.Items.Add(new ToolStripMenuItem($"Silenciar {horas} h", null, (_, _) => silenciar?.Invoke(clave, horas)));
         }
+        TemaOscuro.Aplicar(m);
         return m;
     }
 }
